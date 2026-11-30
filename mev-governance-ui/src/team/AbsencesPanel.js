@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getAbsences, setAbsenceDay, setAbsenceRange, addTeamHoliday, deleteTeamHoliday, downloadAbsencesExcel } from '../services/mevService';
-import { PRESETS, MAX_MONTHS, MONTHS_IT, addMonths, monthsBetween, normalizePeriod, periodDates, currentMonth, days, kindOf, textColorFor, todayIn, isoDay } from './absenceModel';
+import { PRESETS, MAX_MONTHS, MONTHS_IT, summarize, addMonths, monthsBetween, normalizePeriod, periodDates, currentMonth, days, kindOf, textColorFor, todayIn, isoDay } from './absenceModel';
 import AbsenceImportDialog from './AbsenceImportDialog';
 import './absences.css';
 
@@ -56,10 +56,34 @@ function HolidaysDialog({ data, onClose, onAdd, onDelete }) {
   </div>;
 }
 
+const monthId = month => `abs-month-${month.year}-${month.month}`;
+const goToMonth = month => { const target = document.getElementById(monthId(month)); target?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }); target?.focus?.({ preventScroll: true }); };
+
+// Con piu' di un mese la pagina e' lunga: in cima c'e' il quadro dell'intero periodo (persone x mesi) e ogni mese porta alla sua griglia.
+function PeriodSummary({ months }) {
+  const people = useMemo(() => summarize(months), [months]);
+  const short = month => `${MONTHS_IT[month.month - 1].slice(0, 3)} ${String(month.year).slice(2)}`;
+  return <section className="abs-month abs-summary" aria-label="Riepilogo del periodo">
+    <h3>Riepilogo del periodo <span className="abs-muted">· {months.length} mesi: giorni di assenza per persona. Tocca un mese per andare alla sua griglia.</span></h3>
+    <div className="abs-scroll"><table className="abs-grid abs-sumtable">
+      <thead><tr><th scope="col" className="abs-name">Risorsa</th>
+        {months.map(m => <th key={`${m.year}-${m.month}`} scope="col" className="abs-sumhead"><button type="button" className="abs-monthlink" aria-label={`Vai a ${m.label}`} onClick={() => goToMonth(m)}>{short(m)}</button></th>)}
+        <th scope="col" className="abs-tot is-strong">Totale</th></tr></thead>
+      <tbody>
+        {people.length === 0 && <tr><td className="abs-empty" colSpan={months.length + 2}>Nessuna risorsa nel periodo.</td></tr>}
+        {people.map(person => <tr key={person.memberId}>
+          <th scope="row" className="abs-name" title={person.name}>{person.name}</th>
+          {months.map(m => { const value = person.perMonth[`${m.year}-${m.month}`]; return <td key={`${m.year}-${m.month}`} className={`abs-t${value ? ' has-days' : ''}`}>{value == null ? '' : days(value)}</td>; })}
+          <td className="abs-t is-strong">{days(person.assenze)}</td></tr>)}
+      </tbody>
+    </table></div>
+  </section>;
+}
+
 function MonthGrid({ month, data, canEdit, onCell, pending }) {
   const today = todayIn(month);
   const groups = useMemo(() => { const result = []; month.rows.forEach(row => { const label = row.ambito || 'Senza ambito'; const last = result[result.length - 1]; if (last && last.label === label) last.rows.push(row); else result.push({ label, rows: [row] }); }); return result; }, [month]);
-  return <section className="abs-month" aria-label={month.label}>
+  return <section className="abs-month" id={monthId(month)} tabIndex={-1} aria-label={month.label}>
     <h3>{month.label} <span className="abs-muted">· {month.workingDays} giorni lavorativi</span></h3>
     <div className="abs-scroll"><table className="abs-grid">
       <thead>
@@ -168,6 +192,7 @@ export default function AbsencesPanel({ ambienteId, members, onUnauthorized }) {
     </div>}
 
     {loading && !data && <p className="abs-muted" role="status">Caricamento ferie e permessi…</p>}
+    {data && data.months.length > 1 && <PeriodSummary months={data.months} />}
     {data && data.months.map(month => <MonthGrid key={`${month.year}-${month.month}`} month={month} data={data} canEdit={canEdit} onCell={onCell} pending={pending} />)}
     {data && <p className="abs-muted abs-foot">I totali contano solo i giorni lavorativi: un’assenza scritta su un sabato, una domenica o una festività non toglie nulla. Periodo massimo {MAX_MONTHS} mesi.</p>}
 

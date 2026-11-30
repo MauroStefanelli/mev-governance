@@ -33,6 +33,7 @@ beforeEach(() => {
 const mount = () => render(<AbsencesPanel ambienteId={1} members={members} onUnauthorized={jest.fn()} />);
 const now = new Date(); const MONTH_NAME = ['Gennaio', 'Febbraio', 'Marzo', 'Aprile', 'Maggio', 'Giugno', 'Luglio', 'Agosto', 'Settembre', 'Ottobre', 'Novembre', 'Dicembre'][now.getMonth()];
 const cellOf = (name, day) => screen.getByRole('button', { name: new RegExp(`^${name}, ${day} `) });
+const monthSections = () => screen.queryAllByRole('region').filter(r => r.tagName === 'SECTION' && /^abs-month-/.test(r.id));
 const waitGrid = async () => { await waitFor(() => expect(screen.getAllByRole('table').length).toBeGreaterThan(0)); };
 // un giorno feriale del mese corrente, scelto una volta per tutte
 const weekday = (() => { const y = now.getFullYear(); const m = now.getMonth(); for (let d = 8; d < 28; d++) { const w = new Date(y, m, d).getDay(); if (w >= 1 && w <= 5 && !(m === 0 && d === 1)) return d; } return 10; })();
@@ -80,7 +81,7 @@ test('durante il salvataggio le celle sono bloccate, così non si fanno due scri
 });
 test('i periodi rapidi cambiano i mesi mostrati e interrogano il server con le date giuste', async () => {
   mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Anno' }));
-  await waitFor(() => expect(service.getAbsences).toHaveBeenLastCalledWith(`${now.getFullYear()}-01-01`, `${now.getFullYear()}-12-31`)); await waitFor(() => expect(screen.getAllByRole('region').filter(r => r.tagName === 'SECTION')).toHaveLength(12));
+  await waitFor(() => expect(service.getAbsences).toHaveBeenLastCalledWith(`${now.getFullYear()}-01-01`, `${now.getFullYear()}-12-31`)); await waitFor(() => expect(monthSections()).toHaveLength(12));
   expect(screen.getByRole('button', { name: 'Anno' })).toHaveAttribute('aria-pressed', 'true');
 });
 test('le frecce spostano il periodo di un periodo intero, avanti e indietro', async () => {
@@ -150,13 +151,13 @@ test('un 401 durante un salvataggio o un export avvisa l’app, senza mostrare u
   service.downloadAbsencesExcel.mockRejectedValueOnce(new Error('401')); fireEvent.click(screen.getByRole('button', { name: /⬇ Excel/ })); await waitFor(() => expect(unauthorized).toHaveBeenCalledTimes(2)); expect(screen.queryByRole('alert')).toBeNull();
 });
 test('l’Excel è del periodo MOSTRATO: dal primo giorno del primo mese all’ultimo dell’ultimo', async () => {
-  mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Trimestre' })); await waitFor(() => expect(screen.getAllByRole('region').filter(r => r.tagName === 'SECTION')).toHaveLength(3));
+  mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Trimestre' })); await waitFor(() => expect(monthSections()).toHaveLength(3));
   fireEvent.click(screen.getByRole('button', { name: /⬇ Excel/ })); await waitFor(() => expect(service.downloadAbsencesExcel).toHaveBeenCalled());
   const [from, to] = service.downloadAbsencesExcel.mock.calls[0]; const shown = service.getAbsences.mock.calls.at(-1); expect([from, to]).toEqual(shown); expect(from).toMatch(/-01$/); expect(Number(to.slice(8))).toBeGreaterThanOrEqual(28);
   expect((Number(to.slice(0, 4)) * 12 + Number(to.slice(5, 7))) - (Number(from.slice(0, 4)) * 12 + Number(from.slice(5, 7))) + 1).toBe(3);
 });
 test('il PDF è costruito con i dati del periodo mostrato, non con un altro', async () => {
-  mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Semestre' })); await waitFor(() => expect(screen.getAllByRole('region').filter(r => r.tagName === 'SECTION')).toHaveLength(6)); fireEvent.click(screen.getByRole('button', { name: /⬇ PDF/ }));
+  mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Semestre' })); await waitFor(() => expect(monthSections()).toHaveLength(6)); fireEvent.click(screen.getByRole('button', { name: /⬇ PDF/ }));
   await waitFor(() => expect(downloadAbsencesPdf).toHaveBeenCalled()); expect(downloadAbsencesPdf.mock.calls[0][0].months).toHaveLength(6); expect(downloadAbsencesPdf.mock.calls[0][0].from).toBe(service.getAbsences.mock.calls.at(-1)[0]);
 });
 test('mentre prepara un export i due tasti sono spenti, così non se ne avviano due insieme', async () => {
@@ -168,4 +169,20 @@ test('cambiare contratto (nuovo ambienteId, stesse date) rifà la richiesta al s
   const { rerender } = render(<AbsencesPanel ambienteId={1} members={members} onUnauthorized={unauthorized} />); await waitGrid(); const before = service.getAbsences.mock.calls.length; cells = { 1: { [weekday]: 'RF' } };
   rerender(<AbsencesPanel ambienteId={7} members={members} onUnauthorized={unauthorized} />);
   await waitFor(() => expect(service.getAbsences.mock.calls.length).toBe(before + 1)); expect(service.getAbsences.mock.calls.at(-1)).toEqual(service.getAbsences.mock.calls[0]); await waitFor(() => expect(cellOf('Anna Rossi', weekday)).toHaveTextContent('RF'));
+});
+
+test('con più di un mese in cima c’è il riepilogo del periodo, con una riga per persona e un mese per colonna; con un mese solo non c’è', async () => {
+  mount(); await waitGrid(); expect(screen.queryByRole('region', { name: 'Riepilogo del periodo' })).toBeNull();
+  cells = { 1: { [weekday]: 'X', [nextWeekday]: 'M' } }; fireEvent.click(screen.getByRole('button', { name: 'Trimestre' })); const summary = await screen.findByRole('region', { name: 'Riepilogo del periodo' });
+  expect(within(summary).getAllByRole('columnheader').map(c => c.textContent)).toEqual(expect.arrayContaining(['Risorsa', 'Totale'])); expect(within(summary).getAllByRole('button', { name: /^Vai a / })).toHaveLength(3);
+  const anna = within(summary).getByRole('rowheader', { name: 'Anna Rossi' }).closest('tr'); expect(anna).toHaveTextContent('1,5'); expect(within(anna).getAllByRole('cell').at(-1)).toHaveTextContent(/^\d/);
+});
+test('il riepilogo ha lo stesso numero di mesi del periodo scelto (3, 6, 12) e ogni mese ha il suo link', async () => {
+  mount(); await waitGrid();
+  for (const [label, count] of [['Trimestre', 3], ['Semestre', 6], ['Anno', 12]]) { fireEvent.click(screen.getByRole('button', { name: label })); await waitFor(() => expect(monthSections()).toHaveLength(count)); expect(within(screen.getByRole('region', { name: 'Riepilogo del periodo' })).getAllByRole('button', { name: /^Vai a / })).toHaveLength(count); }
+});
+test('un clic su un mese del riepilogo porta alla griglia di quel mese', async () => {
+  window.HTMLElement.prototype.scrollIntoView = jest.fn(); mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Semestre' })); await waitFor(() => expect(monthSections()).toHaveLength(6));
+  const target = monthSections()[2]; fireEvent.click(within(screen.getByRole('region', { name: 'Riepilogo del periodo' })).getByRole('button', { name: `Vai a ${target.getAttribute('aria-label')}` }));
+  expect(window.HTMLElement.prototype.scrollIntoView).toHaveBeenCalled(); expect(window.HTMLElement.prototype.scrollIntoView.mock.instances.at(-1)).toBe(target);
 });
