@@ -401,6 +401,30 @@ using (var scope = app.Services.CreateScope())
                     ""PercImpegno""      NUMERIC NOT NULL DEFAULT 100
                 );
             ");
+            // Ferie e permessi delle risorse: un giorno, un tipo (unico per risorsa e giorno); festivi aggiunti a quelli nazionali
+            db.Database.ExecuteSqlRaw($@"
+                CREATE TABLE IF NOT EXISTS ""{sch}"".""TeamAbsences"" (
+                    ""Id""           SERIAL PRIMARY KEY,
+                    ""AmbienteId""   INTEGER NOT NULL DEFAULT 0,
+                    ""TeamMemberId"" INTEGER NOT NULL,
+                    ""Day""          DATE NOT NULL,
+                    ""Kind""         TEXT NOT NULL DEFAULT 'X',
+                    ""UpdatedBy""    TEXT NULL,
+                    ""UpdatedAt""    TIMESTAMP NOT NULL DEFAULT now()
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS ""ux_team_absence_day""
+                    ON ""{sch}"".""TeamAbsences"" (""AmbienteId"", ""TeamMemberId"", ""Day"");
+                CREATE INDEX IF NOT EXISTS ""idx_team_absence_range""
+                    ON ""{sch}"".""TeamAbsences"" (""AmbienteId"", ""Day"");
+                CREATE TABLE IF NOT EXISTS ""{sch}"".""TeamHolidays"" (
+                    ""Id""         SERIAL PRIMARY KEY,
+                    ""AmbienteId"" INTEGER NOT NULL DEFAULT 0,
+                    ""Day""        DATE NOT NULL,
+                    ""Name""       TEXT NOT NULL DEFAULT ''
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS ""ux_team_holiday_day""
+                    ON ""{sch}"".""TeamHolidays"" (""AmbienteId"", ""Day"");
+            ");
             // Aggiunge le nuove colonne TeamMembers per tabelle già esistenti
             db.Database.ExecuteSqlRaw($@"
                 ALTER TABLE ""{sch}"".""TeamMembers"" ADD COLUMN IF NOT EXISTS ""Adrc""         NUMERIC NULL;

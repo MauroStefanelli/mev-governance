@@ -1,0 +1,171 @@
+import React from 'react';
+import { render, screen, fireEvent, within, waitFor } from '@testing-library/react';
+import '@testing-library/jest-dom';
+import AbsencesPanel from './AbsencesPanel';
+import * as service from '../services/mevService';
+
+jest.mock('../services/mevService', () => ({ getAbsences: jest.fn(), setAbsenceDay: jest.fn(), setAbsenceRange: jest.fn(), addTeamHoliday: jest.fn(), deleteTeamHoliday: jest.fn(), downloadAbsencesExcel: jest.fn(), previewAbsenceImport: jest.fn(), applyAbsenceImport: jest.fn() }));
+jest.mock('./absencePdf', () => ({ downloadAbsencesPdf: jest.fn(async () => ({})) }));
+import { downloadAbsencesPdf } from './absencePdf';
+
+const kinds = [{ code: 'X', label: 'Giorno intero', weight: 1, group: 'ferie', color: '92D050' }, { code: 'M', label: 'Mattina', weight: 0.5, group: 'ferie', color: 'FFE699' }, { code: 'P', label: 'Pomeriggio', weight: 0.5, group: 'ferie', color: '9DC3E6' }, { code: 'RP', label: 'Recupero PIP', weight: 1, group: 'recupero', color: 'C9A0DC' }, { code: 'RF', label: 'Recupero ferie', weight: 1, group: 'recupero', color: 'F4B183' }, { code: 'SP', label: 'Santo Patrono', weight: 1, group: 'patrono', color: 'FF99CC' }];
+const L = ['D', 'L', 'M', 'M', 'G', 'V', 'S'];
+const members = [{ id: 1, risorsa: 'Anna Rossi' }, { id: 2, risorsa: 'Luca Verdi' }];
+let cells; let canEdit; let custom;
+const monthFor = (year, month) => {
+  const count = new Date(year, month, 0).getDate();
+  const days = Array.from({ length: count }, (_, i) => { const date = new Date(year, month - 1, i + 1); const iso = `${year}-${String(month).padStart(2, '0')}-${String(i + 1).padStart(2, '0')}`; return { day: i + 1, weekday: L[date.getDay()], weekend: [0, 6].includes(date.getDay()), holiday: custom.find(h => h.day === iso)?.name || (month === 1 && i === 0 ? 'Capodanno' : null) }; });
+  const row = (id, name, ambito) => { const mine = cells[id] || {}; const sum = Object.values(mine).reduce((s, c) => s + (c === 'M' || c === 'P' ? 0.5 : 1), 0); return { memberId: id, name, ambito, cells: mine, totals: { ferie: sum, recuperi: 0, patrono: 0, assenze: sum, workingDays: 20, available: 20 - sum } }; };
+  return { year, month, label: `${['Gennaio', 'Febbraio', 'Marzo', 'Aprile', 'Maggio', 'Giugno', 'Luglio', 'Agosto', 'Settembre', 'Ottobre', 'Novembre', 'Dicembre'][month - 1]} ${year}`, workingDays: 20, days, rows: [row(1, 'Anna Rossi', 'Collaudo'), row(2, 'Luca Verdi', null)] };
+};
+beforeEach(() => {
+  cells = {}; canEdit = true; custom = [];
+  Object.values(service).forEach(fn => fn.mockReset?.()); downloadAbsencesPdf.mockClear();
+  service.getAbsences.mockImplementation(async (from, to) => {
+    const [fy, fm] = from.split('-').map(Number); const [ty, tm] = to.split('-').map(Number); const months = [];
+    for (let i = fy * 12 + fm - 1; i <= ty * 12 + tm - 1; i++) months.push(monthFor(Math.floor(i / 12), (i % 12) + 1));
+    return { from, to, contract: '4490015980', kinds, months, customHolidays: custom.map((h, i) => ({ id: i + 1, ...h })), canEdit };
+  });
+  service.setAbsenceDay.mockImplementation(async (memberId, day, kind) => { const d = Number(day.slice(8)); cells[memberId] = { ...(cells[memberId] || {}) }; if (kind) cells[memberId][d] = kind; else delete cells[memberId][d]; return { saved: true }; });
+  service.setAbsenceRange.mockResolvedValue({ set: 5, removed: 0, skippedNonWorking: 2, keptExisting: 1 });
+  service.downloadAbsencesExcel.mockResolvedValue();
+});
+const mount = () => render(<AbsencesPanel ambienteId={1} members={members} onUnauthorized={jest.fn()} />);
+const now = new Date(); const MONTH_NAME = ['Gennaio', 'Febbraio', 'Marzo', 'Aprile', 'Maggio', 'Giugno', 'Luglio', 'Agosto', 'Settembre', 'Ottobre', 'Novembre', 'Dicembre'][now.getMonth()];
+const cellOf = (name, day) => screen.getByRole('button', { name: new RegExp(`^${name}, ${day} `) });
+const waitGrid = async () => { await waitFor(() => expect(screen.getAllByRole('table').length).toBeGreaterThan(0)); };
+// un giorno feriale del mese corrente, scelto una volta per tutte
+const weekday = (() => { const y = now.getFullYear(); const m = now.getMonth(); for (let d = 8; d < 28; d++) { const w = new Date(y, m, d).getDay(); if (w >= 1 && w <= 5 && !(m === 0 && d === 1)) return d; } return 10; })();
+const nextWeekday = (() => { const y = now.getFullYear(); const m = now.getMonth(); for (let d = weekday + 1; d < 28; d++) { const w = new Date(y, m, d).getDay(); if (w >= 1 && w <= 5) return d; } return weekday + 1; })();
+
+test('mostra il mese corrente con le risorse raggruppate per ambito e la legenda con i sei tipi', async () => {
+  mount(); await waitGrid();
+  expect(screen.getByRole('region', { name: new RegExp(MONTH_NAME) })).toBeInTheDocument(); expect(screen.getByText('Collaudo')).toBeInTheDocument(); expect(screen.getByText('Senza ambito')).toBeInTheDocument();
+  const legend = screen.getByLabelText('Legenda e pennello'); ['Giorno intero', 'Mattina', 'Pomeriggio', 'Recupero PIP', 'Recupero ferie', 'Santo Patrono', 'Gomma'].forEach(label => expect(within(legend).getByRole('button', { name: new RegExp(label) })).toBeInTheDocument());
+});
+test('un clic inserisce il tipo scelto (di default giorno intero) e la griglia si aggiorna con i totali del server', async () => {
+  mount(); await waitGrid(); fireEvent.click(cellOf('Anna Rossi', weekday));
+  await waitFor(() => expect(service.setAbsenceDay).toHaveBeenCalledWith(1, expect.stringMatching(new RegExp(`-${String(weekday).padStart(2, '0')}$`)), 'X'));
+  await waitFor(() => expect(cellOf('Anna Rossi', weekday)).toHaveTextContent('X')); expect(cellOf('Anna Rossi', weekday)).toHaveAccessibleName(/Giorno intero/);
+});
+test('si sceglie il pennello «Mattina» e un clic inserisce M, che pesa mezza giornata nei totali', async () => {
+  mount(); await waitGrid(); fireEvent.click(within(screen.getByLabelText('Legenda e pennello')).getByRole('button', { name: /Mattina/ })); fireEvent.click(cellOf('Anna Rossi', weekday));
+  await waitFor(() => expect(service.setAbsenceDay).toHaveBeenCalledWith(1, expect.any(String), 'M')); await waitFor(() => expect(cellOf('Anna Rossi', weekday)).toHaveTextContent('M'));
+  const row = cellOf('Anna Rossi', weekday).closest('tr'); expect(within(row).getAllByRole('cell').slice(-5).map(c => c.textContent)).toEqual(['0,5', '–', '–', '0,5', '19,5']);
+});
+test('un secondo clic con lo stesso tipo lo toglie, e con la gomma si toglie qualunque tipo', async () => {
+  cells = { 1: { [weekday]: 'X', [nextWeekday]: 'P' } }; mount(); await waitGrid();
+  fireEvent.click(cellOf('Anna Rossi', weekday)); await waitFor(() => expect(service.setAbsenceDay).toHaveBeenLastCalledWith(1, expect.any(String), null));
+  await waitFor(() => expect(cellOf('Anna Rossi', weekday)).not.toHaveTextContent('X'));
+  fireEvent.click(within(screen.getByLabelText('Legenda e pennello')).getByRole('button', { name: /Gomma/ })); fireEvent.click(cellOf('Anna Rossi', nextWeekday));
+  await waitFor(() => expect(service.setAbsenceDay).toHaveBeenLastCalledWith(1, expect.any(String), null));
+});
+test('i giorni di fine settimana e le festività non sono cliccabili', async () => {
+  mount(); await waitGrid(); const y = now.getFullYear(); const m = now.getMonth(); let saturday = 1; while (new Date(y, m, saturday).getDay() !== 6) saturday++;
+  expect(screen.queryByRole('button', { name: new RegExp(`^Anna Rossi, ${saturday} `) })).toBeNull(); expect(screen.getAllByTitle(/non lavorativo/).length).toBeGreaterThan(0);
+});
+test('chi non può modificare vede tutto ma nessuna cella è un tasto e non ci sono azioni di scrittura', async () => {
+  canEdit = false; cells = { 1: { [weekday]: 'X' } }; mount(); await waitGrid();
+  expect(screen.queryByRole('button', { name: /Inserisci un periodo/ })).toBeNull(); expect(screen.queryByRole('button', { name: /Importa dal file Ferie/ })).toBeNull(); expect(screen.queryByRole('button', { name: /^Anna Rossi, \d+ / })).toBeNull();
+  expect(screen.getByText(new RegExp(`Anna Rossi, ${weekday} .*Giorno intero`))).toBeInTheDocument(); expect(screen.getByRole('button', { name: /⬇ Excel/ })).toBeEnabled(); expect(screen.getByRole('button', { name: /⬇ PDF/ })).toBeEnabled(); expect(screen.queryByText('Gomma')).toBeNull();
+});
+test('se il salvataggio fallisce il messaggio del server è mostrato e la griglia non cambia', async () => {
+  service.setAbsenceDay.mockRejectedValueOnce(new Error('Il giorno è un sabato, una domenica o un festivo: non si inseriscono assenze.'));
+  mount(); await waitGrid(); fireEvent.click(cellOf('Anna Rossi', weekday)); expect(await screen.findByRole('alert')).toHaveTextContent('non si inseriscono assenze'); expect(cellOf('Anna Rossi', weekday)).not.toHaveTextContent('X');
+});
+test('durante il salvataggio le celle sono bloccate, così non si fanno due scritture insieme', async () => {
+  let release; service.setAbsenceDay.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve({ saved: true }); }));
+  mount(); await waitGrid(); fireEvent.click(cellOf('Anna Rossi', weekday)); await waitFor(() => expect(cellOf('Anna Rossi', nextWeekday)).toBeDisabled()); release();
+  await waitFor(() => expect(cellOf('Anna Rossi', nextWeekday)).toBeEnabled());
+});
+test('i periodi rapidi cambiano i mesi mostrati e interrogano il server con le date giuste', async () => {
+  mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Anno' }));
+  await waitFor(() => expect(service.getAbsences).toHaveBeenLastCalledWith(`${now.getFullYear()}-01-01`, `${now.getFullYear()}-12-31`)); await waitFor(() => expect(screen.getAllByRole('region').filter(r => r.tagName === 'SECTION')).toHaveLength(12));
+  expect(screen.getByRole('button', { name: 'Anno' })).toHaveAttribute('aria-pressed', 'true');
+});
+test('le frecce spostano il periodo di un periodo intero, avanti e indietro', async () => {
+  mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Trimestre' })); await waitFor(() => expect(service.getAbsences).toHaveBeenCalled());
+  const before = service.getAbsences.mock.calls.length; fireEvent.click(screen.getByRole('button', { name: 'Periodo successivo' })); await waitFor(() => expect(service.getAbsences.mock.calls.length).toBeGreaterThan(before));
+  const [from, to] = service.getAbsences.mock.calls.at(-1); const [fy, fm] = from.split('-').map(Number); const [ty, tm] = to.split('-').map(Number); expect((ty * 12 + tm) - (fy * 12 + fm) + 1).toBe(3);
+  fireEvent.click(screen.getByRole('button', { name: 'Periodo precedente' })); await waitFor(() => expect(service.getAbsences.mock.calls.at(-1)[0]).not.toBe(from));
+});
+test('una fine prima dell’inizio viene corretta con un avviso', async () => {
+  mount(); await waitGrid(); fireEvent.change(screen.getByLabelText('Fine: anno'), { target: { value: String(now.getFullYear() - 1) } }); expect(await screen.findByText(/prima dell’inizio/)).toBeInTheDocument();
+});
+test('«Inserisci un periodo» manda risorsa, date e tipo, e racconta cosa è successo', async () => {
+  mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: /Inserisci un periodo/ })); const dialog = screen.getByRole('dialog', { name: 'Inserisci un periodo' });
+  fireEvent.change(within(dialog).getByLabelText('Risorsa'), { target: { value: '2' } }); fireEvent.change(within(dialog).getByLabelText('Dal'), { target: { value: '2026-08-03' } }); fireEvent.change(within(dialog).getByLabelText('Al'), { target: { value: '2026-08-14' } });
+  fireEvent.change(within(dialog).getByLabelText('Tipo'), { target: { value: 'X' } }); fireEvent.click(within(dialog).getByRole('button', { name: 'Inserisci' }));
+  await waitFor(() => expect(service.setAbsenceRange).toHaveBeenCalledWith(2, '2026-08-03', '2026-08-14', 'X', false));
+  expect(await within(dialog).findByText(/5 giorni inseriti/)).toHaveTextContent('1 già presenti lasciati come erano'); expect(dialog).toHaveTextContent('2 saltati (fine settimana o festività)');
+});
+test('nel periodo, «Sostituisci» e «Togli» arrivano al server nel modo giusto, e una fine prima dell’inizio blocca il tasto', async () => {
+  mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: /Inserisci un periodo/ })); const dialog = screen.getByRole('dialog');
+  fireEvent.change(within(dialog).getByLabelText('Dal'), { target: { value: '2026-08-10' } }); fireEvent.change(within(dialog).getByLabelText('Al'), { target: { value: '2026-08-12' } });
+  fireEvent.click(within(dialog).getByLabelText(/Sostituisci le assenze già presenti/)); fireEvent.click(within(dialog).getByRole('button', { name: 'Inserisci' })); await waitFor(() => expect(service.setAbsenceRange).toHaveBeenLastCalledWith(1, '2026-08-10', '2026-08-12', 'X', true));
+  service.setAbsenceRange.mockResolvedValueOnce({ set: 0, removed: 3, skippedNonWorking: 0, keptExisting: 0 }); fireEvent.change(within(dialog).getByLabelText('Tipo'), { target: { value: '__eraser__' } }); fireEvent.click(within(dialog).getByRole('button', { name: 'Togli' }));
+  await waitFor(() => expect(service.setAbsenceRange).toHaveBeenLastCalledWith(1, '2026-08-10', '2026-08-12', null, false)); expect(await within(dialog).findByText(/3 giorni tolti/)).toBeInTheDocument();
+  fireEvent.change(within(dialog).getByLabelText('Al'), { target: { value: '2026-08-01' } }); expect(within(dialog).getByRole('alert')).toHaveTextContent('prima di quella di inizio');
+});
+test('le festività aggiunte si vedono, si aggiungono e si tolgono; quelle nazionali sono solo elencate', async () => {
+  custom = [{ day: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-20`, name: 'Patrono di sede' }];
+  service.addTeamHoliday.mockResolvedValue({ saved: true }); service.deleteTeamHoliday.mockResolvedValue(null);
+  mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Festività' })); const dialog = screen.getByRole('dialog', { name: 'Festività' });
+  expect(within(dialog).getByText(/Patrono di sede/)).toBeInTheDocument();
+  fireEvent.change(within(dialog).getByLabelText('Data'), { target: { value: '2026-12-24' } }); fireEvent.change(within(dialog).getByLabelText('Nome'), { target: { value: 'Vigilia' } }); fireEvent.click(within(dialog).getByRole('button', { name: 'Aggiungi' }));
+  await waitFor(() => expect(service.addTeamHoliday).toHaveBeenCalledWith('2026-12-24', 'Vigilia'));
+  fireEvent.click(within(dialog).getByRole('button', { name: /Togli la festività Patrono di sede/ })); await waitFor(() => expect(service.deleteTeamHoliday).toHaveBeenCalledWith(1));
+});
+test('«Aggiungi» una festività resta spento finché mancano data e nome, e un rifiuto del server è mostrato', async () => {
+  service.addTeamHoliday.mockRejectedValueOnce(new Error('È già una festività nazionale.')); mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Festività' })); const dialog = screen.getByRole('dialog');
+  expect(within(dialog).getByRole('button', { name: 'Aggiungi' })).toBeDisabled(); fireEvent.change(within(dialog).getByLabelText('Data'), { target: { value: '2026-12-25' } }); fireEvent.change(within(dialog).getByLabelText('Nome'), { target: { value: 'Natale' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Aggiungi' })); expect(await within(dialog).findByRole('alert')).toHaveTextContent('già una festività nazionale');
+});
+test('«Excel» scarica dal server il periodo mostrato; «PDF» costruisce il documento dai dati già a schermo', async () => {
+  mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: /⬇ Excel/ })); await waitFor(() => expect(service.downloadAbsencesExcel).toHaveBeenCalledWith(expect.stringMatching(/^\d{4}-\d{2}-01$/), expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/)));
+  expect(await screen.findByText('Excel scaricato.')).toBeInTheDocument(); fireEvent.click(screen.getByRole('button', { name: /⬇ PDF/ })); await waitFor(() => expect(downloadAbsencesPdf).toHaveBeenCalledTimes(1));
+  expect(downloadAbsencesPdf.mock.calls[0][0].contract).toBe('4490015980'); expect(downloadAbsencesPdf.mock.calls[0][0].months).toHaveLength(1); expect(await screen.findByText('PDF scaricato.')).toBeInTheDocument();
+});
+test('un errore di esportazione è mostrato e i pulsanti tornano attivi', async () => {
+  service.downloadAbsencesExcel.mockRejectedValueOnce(new Error('Esportazione non riuscita (500)')); mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: /⬇ Excel/ }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Esportazione non riuscita'); await waitFor(() => expect(screen.getByRole('button', { name: /⬇ Excel/ })).toBeEnabled());
+});
+test('un 401 avvisa l’app (sessione scaduta) invece di mostrare un errore', async () => {
+  const unauthorized = jest.fn(); service.getAbsences.mockRejectedValueOnce(new Error('401')); render(<AbsencesPanel ambienteId={1} members={members} onUnauthorized={unauthorized} />); await waitFor(() => expect(unauthorized).toHaveBeenCalled()); expect(screen.queryByRole('alert')).toBeNull();
+});
+test('un errore di caricamento è mostrato con il motivo del server', async () => {
+  service.getAbsences.mockRejectedValueOnce(new Error('Il periodo può avere al massimo 24 mesi.')); mount(); expect(await screen.findByRole('alert')).toHaveTextContent('al massimo 24 mesi');
+});
+test('ogni cella ha un nome accessibile con persona, giorno e tipo, e i totali hanno intestazioni', async () => {
+  cells = { 1: { [weekday]: 'RP' } }; mount(); await waitGrid(); expect(cellOf('Anna Rossi', weekday)).toHaveAccessibleName(new RegExp(`Anna Rossi, ${weekday} .*Recupero PIP`));
+  ['Ferie e perm.', 'Recuperi', 'Patrono', 'Totale', 'Disponibili'].forEach(label => expect(screen.getAllByRole('columnheader', { name: label }).length).toBeGreaterThan(0));
+});
+test('cambiando contratto (ambiente) la griglia si ricarica', async () => {
+  const { rerender } = mount(); await waitGrid(); const before = service.getAbsences.mock.calls.length; rerender(<AbsencesPanel ambienteId={2} members={members} onUnauthorized={jest.fn()} />); await waitFor(() => expect(service.getAbsences.mock.calls.length).toBeGreaterThan(before));
+});
+
+test('un 401 durante un salvataggio o un export avvisa l’app, senza mostrare un errore', async () => {
+  const unauthorized = jest.fn(); service.setAbsenceDay.mockRejectedValueOnce(new Error('401')); render(<AbsencesPanel ambienteId={1} members={members} onUnauthorized={unauthorized} />); await waitGrid();
+  fireEvent.click(cellOf('Anna Rossi', weekday)); await waitFor(() => expect(unauthorized).toHaveBeenCalledTimes(1)); expect(screen.queryByRole('alert')).toBeNull();
+  service.downloadAbsencesExcel.mockRejectedValueOnce(new Error('401')); fireEvent.click(screen.getByRole('button', { name: /⬇ Excel/ })); await waitFor(() => expect(unauthorized).toHaveBeenCalledTimes(2)); expect(screen.queryByRole('alert')).toBeNull();
+});
+test('l’Excel è del periodo MOSTRATO: dal primo giorno del primo mese all’ultimo dell’ultimo', async () => {
+  mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Trimestre' })); await waitFor(() => expect(screen.getAllByRole('region').filter(r => r.tagName === 'SECTION')).toHaveLength(3));
+  fireEvent.click(screen.getByRole('button', { name: /⬇ Excel/ })); await waitFor(() => expect(service.downloadAbsencesExcel).toHaveBeenCalled());
+  const [from, to] = service.downloadAbsencesExcel.mock.calls[0]; const shown = service.getAbsences.mock.calls.at(-1); expect([from, to]).toEqual(shown); expect(from).toMatch(/-01$/); expect(Number(to.slice(8))).toBeGreaterThanOrEqual(28);
+  expect((Number(to.slice(0, 4)) * 12 + Number(to.slice(5, 7))) - (Number(from.slice(0, 4)) * 12 + Number(from.slice(5, 7))) + 1).toBe(3);
+});
+test('il PDF è costruito con i dati del periodo mostrato, non con un altro', async () => {
+  mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Semestre' })); await waitFor(() => expect(screen.getAllByRole('region').filter(r => r.tagName === 'SECTION')).toHaveLength(6)); fireEvent.click(screen.getByRole('button', { name: /⬇ PDF/ }));
+  await waitFor(() => expect(downloadAbsencesPdf).toHaveBeenCalled()); expect(downloadAbsencesPdf.mock.calls[0][0].months).toHaveLength(6); expect(downloadAbsencesPdf.mock.calls[0][0].from).toBe(service.getAbsences.mock.calls.at(-1)[0]);
+});
+test('mentre prepara un export i due tasti sono spenti, così non se ne avviano due insieme', async () => {
+  let release; service.downloadAbsencesExcel.mockImplementationOnce(() => new Promise(resolve => { release = resolve; })); mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: /⬇ Excel/ }));
+  await waitFor(() => expect(screen.getByRole('button', { name: /Preparo…/ })).toBeDisabled()); expect(screen.getByRole('button', { name: /⬇ PDF/ })).toBeDisabled(); release(); await waitFor(() => expect(screen.getByRole('button', { name: /⬇ PDF/ })).toBeEnabled());
+});
+test('cambiare contratto (nuovo ambienteId, stesse date) rifà la richiesta al server e mostra i dati del nuovo contratto', async () => {
+  const unauthorized = jest.fn();                                         // la STESSA funzione: l'unica cosa che cambia e' il contratto (come nell'app vera)
+  const { rerender } = render(<AbsencesPanel ambienteId={1} members={members} onUnauthorized={unauthorized} />); await waitGrid(); const before = service.getAbsences.mock.calls.length; cells = { 1: { [weekday]: 'RF' } };
+  rerender(<AbsencesPanel ambienteId={7} members={members} onUnauthorized={unauthorized} />);
+  await waitFor(() => expect(service.getAbsences.mock.calls.length).toBe(before + 1)); expect(service.getAbsences.mock.calls.at(-1)).toEqual(service.getAbsences.mock.calls[0]); await waitFor(() => expect(cellOf('Anna Rossi', weekday)).toHaveTextContent('RF'));
+});

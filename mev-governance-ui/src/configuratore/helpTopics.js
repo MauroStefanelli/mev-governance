@@ -75,7 +75,7 @@ export const HELP = {
   grafici: T('Grafici', 'Una vista d’insieme su forniture, ordini e fatturazione, in sola lettura.',
     ['Scegli il raggruppamento: «Release», «Applicativo» o «Anno».', 'Spunta gli stati da mostrare: almeno uno deve restare attivo; «Mostra tutti» li riaccende.', 'Passa il mouse sulle barre per il dettaglio e scorri in orizzontale se i gruppi sono tanti.', 'In basso trovi la tabella con gli stessi numeri.'],
     { tip: 'I dati arrivano dalla pagina MEV: se aprendo Grafici non vedi nulla, apri prima MEV. «Eliminato» e «Sospeso» non compaiono mai.', chapter: 'Leggere i grafici' }),
-  team: T('Gestione Team', 'L’elenco delle risorse con i costi. Chiunque veda la pagina può modificarlo.',
+  team: T('Gestione Team', 'Le risorse con i costi, e il calendario di ferie e permessi. Modificano solo Admin e SuperAdmin; gli altri ruoli consultano.',
     ['Cerca una risorsa con «Cerca risorsa, ambito, specialità…».', 'Clicca una riga per aprire «Modifica membro»; «+ Nuovo membro» ne crea uno (la «Risorsa» è obbligatoria).', '«Importa Excel» legge il foglio il cui nome inizia con TEAM.', 'I costi in alto contano solo le risorse attive che passano la ricerca.'],
     { tip: '«Elimina» non si può annullare. Una risorsa risulta destaffata solo se la «Data Uscita» è già passata.', chapter: 'Risorse del team' }),
   report: T('Report Avanzamenti Attività', 'Lo stato delle attività di una release, fino al rilascio.',

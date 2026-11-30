@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { fmtItIT } from '../utils';
 import * as XLSX from "xlsx";
+import AbsencesPanel from "../team/AbsencesPanel";
 import { getTeam, createTeamMember, updateTeamMember, deleteTeamMember, importTeam } from "../services/mevService";
 import HelpHint from "../configuratore/HelpHint";
 import { HELP } from "../configuratore/helpTopics";
@@ -276,6 +277,7 @@ export default function TeamPage({ onUnauthorized, ambienteId }) {
   const [importing, setImporting]     = useState(false);
   const [importResult, setImportResult] = useState(null);
   const [showDestaffati, setShowDestaffati] = useState(false);
+  const [tab, setTab] = useState("anagrafica");
   const [giorniAnno, setGiorniAnnoState] = useState(() => {
     const saved = localStorage.getItem("team_giorniAnno");
     return saved ? Number(saved) : 232;
@@ -376,6 +378,15 @@ export default function TeamPage({ onUnauthorized, ambienteId }) {
         </p>
       </div>
 
+      <div className="abs-tabs" role="tablist" aria-label="Sezioni del Team">
+        <button type="button" role="tab" id="team-tab-anagrafica" aria-selected={tab === "anagrafica"} aria-controls="team-panel-anagrafica" className="abs-tab" onClick={() => setTab("anagrafica")}>Risorse</button>
+        <button type="button" role="tab" id="team-tab-ferie" aria-selected={tab === "ferie"} aria-controls="team-panel-ferie" className="abs-tab" onClick={() => setTab("ferie")}>Ferie e permessi</button>
+      </div>
+      {tab === "ferie" && <div role="tabpanel" id="team-panel-ferie" aria-labelledby="team-tab-ferie">
+        <AbsencesPanel ambienteId={ambienteId} members={rows.filter(isAttiva)} onUnauthorized={onUnauthorized} />
+      </div>}
+      <div role="tabpanel" id="team-panel-anagrafica" aria-labelledby="team-tab-anagrafica" hidden={tab !== "anagrafica"}>
+
       {/* ── KPI ── */}
       <div style={{ display: "flex", gap: "16px", marginBottom: "28px", flexWrap: "wrap" }}>
         <KpiCard label="Costo al giorno" value={fmtEuro(costoGiorno)} sub={`${attivi.length} risorse attive${q ? " (filtrate)" : ""}`} color="#2563eb" bg="linear-gradient(135deg,#eff6ff,#dbeafe)" icon="💼" />
@@ -451,6 +462,8 @@ export default function TeamPage({ onUnauthorized, ambienteId }) {
       )}
 
       {/* ── Modale ── */}
+      </div>
+
       {modal && <MemberModal initial={modal.mode === "edit" ? modal.row : null} onClose={() => setModal(null)} onSave={handleSave} onDelete={modal.mode === "edit" ? (r) => { setModal(null); setConfirmDelete(r); } : null} />}
 
       {/* ── Conferma eliminazione ── */}

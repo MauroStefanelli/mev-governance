@@ -1807,3 +1807,37 @@ export const repairContractLinks = async (toContractId, { preview = false } = {}
   if (!response.ok) { const error = new Error(body.message || (response.status === 404 ? "Il backend non espone ancora la riparazione dei collegamenti: aggiorna il backend DEV." : `Riparazione collegamenti: errore ${response.status}`)); error.status = response.status; error.details = body; throw error; }
   return body;
 };
+
+// ── Team · Ferie e permessi ──────────────────────────────────────────────────
+const absenceFail = async (response, fallback) => { const body = await response.json().catch(() => ({})); throw new Error(body.message || `${fallback} (${response.status})`); };
+export const getAbsences = async (from, to) => {
+  const r = await fetchWithRefresh(`${API_BASE_URL}/api/team/absences?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, { headers: authHeaders() });
+  if (r.status === 401) throw new Error("401");
+  if (!r.ok) await absenceFail(r, "Errore caricamento ferie");
+  return r.json();
+};
+const absenceWrite = async (path, method, body, fallback) => {
+  const r = await fetchWithRefresh(`${API_BASE_URL}/api/team/absences/${path}`, { method, headers: authHeaders(), body: body === undefined ? undefined : JSON.stringify(body) });
+  if (r.status === 401) throw new Error("401");
+  if (!r.ok) await absenceFail(r, fallback);
+  return r.status === 204 ? null : r.json();
+};
+export const setAbsenceDay = (memberId, day, kind) => absenceWrite("day", "PUT", { memberId, day, kind: kind || null }, "Salvataggio non riuscito");
+export const setAbsenceRange = (memberId, from, to, kind, overwriteExisting = false) => absenceWrite("range", "PUT", { memberId, from, to, kind: kind || null, overwriteExisting }, "Salvataggio non riuscito");
+export const addTeamHoliday = (day, name) => absenceWrite("holidays", "POST", { day, name }, "Festività non salvata");
+export const deleteTeamHoliday = (id) => absenceWrite(`holidays/${id}`, "DELETE", undefined, "Festività non eliminata");
+const absenceForm = (file, extra = {}) => { const form = new FormData(); form.append("file", file); Object.entries(extra).forEach(([key, value]) => form.append(key, typeof value === "string" ? value : String(value))); return form; };
+const absenceUpload = async (path, form, fallback) => {
+  const r = await fetchWithRefresh(`${API_BASE_URL}/api/team/absences/${path}`, { method: "POST", headers: { Authorization: `Bearer ${localStorage.getItem("jwt") || ""}` }, body: form });
+  if (r.status === 401) throw new Error("401");
+  if (!r.ok) await absenceFail(r, fallback);
+  return r.json();
+};
+export const previewAbsenceImport = (file) => absenceUpload("import/preview", absenceForm(file), "File non letto");
+export const applyAbsenceImport = (file, matches, { replace = false, addClosures = false } = {}) => absenceUpload("import/apply", absenceForm(file, { matches: JSON.stringify(matches), replace, addClosures }), "Importazione non riuscita");
+export const downloadAbsencesExcel = async (from, to) => {
+  const r = await fetchWithRefresh(`${API_BASE_URL}/api/team/absences/export?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, { headers: authHeaders() });
+  if (r.status === 401) throw new Error("401");
+  if (!r.ok) await absenceFail(r, "Esportazione non riuscita");
+  saveBlob(await r.blob(), fileNameFrom(r, `Ferie e permessi ${from.slice(0, 7).replace("-", "")}-${to.slice(0, 7).replace("-", "")}.xlsx`));
+};
