@@ -34,6 +34,7 @@ await OfferWorkbookTemplateRegression.Run(db, Check);
 await ClientContractRoleRegression.Run(db, Check);
 await MevEndpointsRegression.Run(Check);
 await MevMandatoryRegression.Run(db, Check);
+await MevImportYearReleaseRegression.Run(db, Check);
 await OfferedCatalogRegression.Run(db, Check);
 await InitiativeDeleteRegression.Run(db, Check);
 await MevExportRegression.Run(db, Check);
