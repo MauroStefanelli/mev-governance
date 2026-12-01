@@ -577,6 +577,8 @@ public class MevController : BaseController
             string inVita      = GetString("In Vita");
             string cm          = GetString("CM");
             string releaseExcel = GetString("Release");
+            // «Anno» si chiama «Anno Competenza» nel file di Poste e «Anno» in quello esportato dall'app: si accettano entrambi.
+            int annoExcel = columnMap.ContainsKey("Anno Competenza") ? GetInt("Anno Competenza") : GetInt("Anno");
             string rda         = GetString("RDA");
             string cap         = GetString("Capgemini");
             string iet         = GetString("IET");
@@ -608,11 +610,11 @@ public class MevController : BaseController
                 existing.PmPoste                = pmPoste;
                 existing.PmCap                  = pmCap;
                 existing.Stato                  = stato;
-                existing.AnnoCompetenza         = GetInt("Anno Competenza");
+                existing.AnnoCompetenza         = annoExcel;
                 existing.ReleaseExcel           = releaseExcel;
-                // PRelease segue ReleaseExcel dall'Excel se non è vuota
-                if (!string.IsNullOrWhiteSpace(releaseExcel))
-                    existing.PRelease = releaseExcel;
+                // «P Anno» e «P Release» (dati PMO) ad ogni import riprendono «Anno» e «Release» dell'Excel, anche se erano stati cambiati a mano
+                existing.PAnno                  = annoExcel;
+                existing.PRelease               = releaseExcel;
                 existing.Capgemini              = cap;
                 existing.Iet                    = iet;
                 existing.ImportoExcel           = importo;
@@ -673,7 +675,7 @@ public class MevController : BaseController
                     PmPoste                 = pmPoste,
                     PmCap                   = pmCap,
                     Stato                   = stato,
-                    AnnoCompetenza          = GetInt("Anno Competenza"),
+                    AnnoCompetenza          = annoExcel,
                     ReleaseExcel            = releaseExcel,
                     Capgemini               = cap,
                     Iet                     = iet,
@@ -709,7 +711,7 @@ public class MevController : BaseController
                     Nel                     = nel,
                     InVita                  = inVita,
                     Cm                      = cm,
-                    PAnno                   = GetInt("Anno Competenza"),
+                    PAnno                   = annoExcel,
                     PRelease                = releaseExcel,
                     ImpSubco                = (decimal.TryParse(
                         (string.IsNullOrWhiteSpace(impSubco) ? "" : (impSubco.Contains(",") && impSubco.Contains(".") ? impSubco.Replace(".", "").Replace(",", ".") : impSubco.Replace(",", "."))),
