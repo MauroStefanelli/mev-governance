@@ -1,5 +1,7 @@
 import { addAppToSystem, removeAppFromSystem, applicationBriefs } from "../configuratore/applicationContext";
 import { initialCatalogSelection } from "../configuratore/catalogSelection";
+import { effectiveCatalog } from "../configuratore/offeredCatalog";
+import { classify, catalogForAi, validProposal, criteriaOf } from "../configuratore/catalogCriteria";
 import InitiativeWorkspace from "../configuratore/InitiativeWorkspace";
 import RationalePanel from "../configuratore/RationalePanel";
 import LibraryPanel from "../configuratore/LibraryPanel";
@@ -15,10 +17,24 @@ import { loadPmPoste, pmOptions, pmSelectValue, pmFromSelect, showsFreeText, OTH
 import { rationaleFacts, solutionFacts, analysisFacts, sourceFacts, knowledgeFacts } from "../configuratore/sectionSummaries";
 import { knowledgeForAi, entriesForIntervention } from "../configuratore/rationaleKnowledge";
 import { saveAndClose } from "../configuratore/saveAndClose";
+import SaveProgress from "../configuratore/SaveProgress";
+import ReviewProgress from "../configuratore/ReviewProgress";
+import { planReview, reviewIsCurrent, chunk, isRetryable } from "../configuratore/reviewPlan";
+import { parseEstimatorWorkbook } from "../configuratore/estimatorImport";
+import { towOverrides as buildTowOverrides, qtyKey, roundUp, autoTowRow, AUTO, MANUAL } from "../configuratore/towModel";
+import TowReview from "../configuratore/TowReview";
+import HelpHint from "../configuratore/HelpHint";
+import WorkflowButton from "../configuratore/WorkflowButton";
+import { configuratorFlow } from "../configuratore/workflowModel";
+import { HELP } from "../configuratore/helpTopics";
+import { syncItems, describeChange } from "../configuratore/proposedToOffer";
+import DeleteInitiativeDialog, { initiativeLabel } from "../configuratore/DeleteInitiativeDialog";
+import EstimatorImportReport from "../configuratore/EstimatorImportReport";
+import { initiativeCode, mergeById } from "../configuratore/rationaleKnowledge";
 import { saveInitiativeSnapshot } from "../configuratore/saveInitiativeSnapshot";
 import CollaborationPanel from "../configuratore/CollaborationPanel";
 import { useSettled, useStableCallback } from "../configuratore/developmentCollaboration";
-import { developmentRequest } from "../services/mevService";
+import { developmentRequest, rationaleRequest } from "../services/mevService";
 import { newProjectPreparation } from "../configuratore/projectPackage";
 import { importedGapSuggestions } from "../configuratore/developmentActivityModel";
 import ConfiguratorManual from "../configuratore/ConfiguratorManual";
@@ -31,10 +47,11 @@ import { activeContractLot } from "../configuratore/activeContractLot";
 import { detailReviewInput, detailReviewSignature, parseDetailReviews } from "../configuratore/offerDetailReview";
 import { reviewOfferDetails } from "../services/mevService";
 import { getConsumoTow } from "../services/mevService";
-import { workspaceRequest } from "../services/mevService";
+import { workspaceRequest, deleteWorkspace } from "../services/mevService";
 import "../configuratore/initiativeWorkspace.css";
 import { catalogEntryInScope, initiativeScopeText } from "../configuratore/suggestionScope";
 import CatalogReconciliation from "../configuratore/OfferPriceComparison";
+import RealignOfferedPrices from "../configuratore/RealignOfferedPrices";
 import { catalogUnitPrice } from "../configuratore/catalogReconciliation";
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import {
@@ -91,6 +108,8 @@ export default function ConfiguratorePage({ onUnauthorized, ambienteId, codiceCo
   const [step, setStep] = useState(1);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  // «Salva e Chiudi»: fase (idle | saving | done | failed), punto raggiunto e messaggio, per la finestra di avanzamento.
+  const [closing, setClosing] = useState({ phase: 'idle', step: '', message: '' });
   const [error, setError] = useState("");
   const [toastMsg, setToastMsg] = useState("");
 
@@ -110,21 +129,27 @@ export default function ConfiguratorePage({ onUnauthorized, ambienteId, codiceCo
   const [towPercentages, setTowPercentages] = useState({});
   const [priceMode] = useState("base");
   const [aiProposals, setAiProposals] = useState(null);
-  const [detailReviews, setDetailReviews] = useState({});
+  const [detailReviews, setDetailReviewsState] = useState({});
+  // I giudizi piu' recenti, sempre: «Riprendi» e «Verifica tutto da capo» sono funzioni create in un disegno precedente della pagina e leggerebbero i giudizi vecchi.
+  const detailReviewsRef = useRef({});
+  const setDetailReviews = update => setDetailReviewsState(previous => { const next = typeof update === 'function' ? update(previous) : update; detailReviewsRef.current = next; return next; });
   const [developmentPlans, setDevelopmentPlans] = useState({});
   const [rationale, setRationale] = useState([]); // confirmed + proposed entries of the open initiative
   const [openSections, setOpenSections] = useState(() => new Set(['dati']));
-  const [libraryFacts, setLibraryFacts] = useState('');
+  const [libraryFacts, setLibraryFactsText] = useState('');
+  const [documentCount, setDocumentCount] = useState(0);
+  const setLibraryFacts = (text, count = 0) => { setLibraryFactsText(text); setDocumentCount(count); };
   const [solutionProgress, setSolutionProgress] = useState({ total: 0, filled: 0, orphans: 0, dirty: false, revision: 0 });
   const isOpen = id => openSections.has(id);
   const toggleSection = id => setOpenSections(previous => { const next = new Set(previous); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   const openSection = id => { setOpenSections(previous => new Set(previous).add(id)); requestAnimationFrame(() => { const target = document.getElementById(`sezione-${id}`); if (target && typeof target.scrollIntoView === 'function') target.scrollIntoView({ behavior: 'smooth', block: 'start' }); }); };
   const [projectPreparation, setProjectPreparation] = useState(newProjectPreparation);
   const [detailReviewBusy, setDetailReviewBusy] = useState(false);
-  const [detailReviewProgress, setDetailReviewProgress] = useState('');
   const detailReviewJob = useRef(0);
+  // La finestra del cervello: aperta solo quando la verifica parte da qui (non quando parte da sola dopo l'import dell'Excel).
+  const [reviewWindow, setReviewWindow] = useState({ open: false, phase: 'running', done: 0, total: 0, rows: [], error: '', resumed: false, alreadyDone: 0, failedRows: [], intervention: null });
   useEffect(() => () => { detailReviewJob.current++; }, []);
-  useEffect(() => { detailReviewJob.current++; setDetailReviewBusy(false); setDetailReviewProgress(''); }, [ambienteId]);
+  useEffect(() => { detailReviewJob.current++; setDetailReviewBusy(false); }, [ambienteId]);
   const [aiBusy, setAiBusy] = useState(false);
   // Auto-approve AI proposals with high confidence
   const [autoApproveAi, setAutoApproveAi] = useState(false);
@@ -154,6 +179,7 @@ export default function ConfiguratorePage({ onUnauthorized, ambienteId, codiceCo
   const [towImpattoSrc, setTowImpattoSrc] = useState("");
   const [economyNotes, setEconomyNotes] = useState("");
   const [sourceWorkbookName, setSourceWorkbookName] = useState("");
+  const [estimatorReport, setEstimatorReport] = useState(null);
   const [mappedLoading, setMappedLoading] = useState(false);
   const [expandedOfferGroups, setExpandedOfferGroups] = useState(new Set()); // gruppi aperti in step 3
 
@@ -342,6 +368,7 @@ export default function ConfiguratorePage({ onUnauthorized, ambienteId, codiceCo
         lotId: String(l.lotId),
         name: l.name || `Lotto ${l.lotId}`,
         catalog: l.catalog || [],
+        offeredCatalog: l.offeredCatalog || [],
         towPrices: l.towPrices || {},
         tow5Share: l.tow5Share ?? 65,
         active: l.active !== false,
@@ -375,7 +402,8 @@ export default function ConfiguratorePage({ onUnauthorized, ambienteId, codiceCo
     return activeContractLot(c, lot);
   }, [activeContract, builtinContract, lot]);
 
-  const catalog = useMemo(() => activeLot?.catalog || [], [activeLot]);
+  // Dopo l'aggiudicazione valgono i prezzi OFFERTI (Archivio → Voci di catalogo offerti); senza, quelli di gara.
+  const catalog = useMemo(() => effectiveCatalog(activeLot), [activeLot]);
   const towPriceSources = useMemo(() => contracts.flatMap(contract => (contract.lots || [])
     .filter(entry => entry.active !== false && !entry.deleted && String(entry.lotId) === String(lot))
     .map(entry => ({ id: contract.contractId, name: contract.name, lot: entry }))), [contracts, lot]);
@@ -526,8 +554,12 @@ export default function ConfiguratorePage({ onUnauthorized, ambienteId, codiceCo
     }
   }, [initiativeContractId, lot]);
 
-  const persistInitiativeEvaluation = async (showMessage = true) => {
+  const lastSaveError = useRef('');
+  const closingBusy = useRef(false);
+  const persistInitiativeEvaluation = async (showMessage = true, onStep) => {
+    lastSaveError.current = '';
     if (!initiative.code && !initiative.title) {
+      lastSaveError.current = "Inserisci almeno codice o titolo dell'iniziativa";
       if (showMessage) toast("Inserisci almeno codice o titolo dell'iniziativa");
       return false;
     }
@@ -568,10 +600,11 @@ export default function ConfiguratorePage({ onUnauthorized, ambienteId, codiceCo
       },
     };
     try {
-      await saveInitiativeSnapshot(body, workspaceContext, upsertConfiguratoreRecord);
+      await saveInitiativeSnapshot(body, workspaceContext, upsertConfiguratoreRecord, onStep);
       const isUpdate = !!editingRecordKey;
       if (showMessage) toast(isUpdate ? "Valutazione aggiornata con successo" : "Valutazione salvata e resa disponibile alle stime future");
       setEditingRecordKey(recordKey); // keep updating the exact reopened archive record
+      setLastSavedSignature(currentSignatureRef.current);
       // Chi ha salvato per ultimo su questo GOTO: lo vedono anche i colleghi in Sviluppo iniziative.
       // Un errore qui non e' un errore di salvataggio: il salvataggio e' gia' riuscito.
       try { if (String(initiative.code || '').trim()) Promise.resolve(developmentRequest('worked', { goto: String(initiative.code).trim() })).catch(() => {}); } catch { /* il segnale 'ultimo lavoro' e' accessorio */ }
@@ -580,19 +613,42 @@ export default function ConfiguratorePage({ onUnauthorized, ambienteId, codiceCo
       setWorkspaceReload(value => value + 1);
       return true;
     } catch (error) {
+      lastSaveError.current = error.message;
       toast("Salvataggio non riuscito: " + error.message);
       return false;
     }
+  };
+
+  // «Salva e Chiudi»: mostra l'avanzamento, chiude solo se il salvataggio riesce, e se fallisce lascia la pagina aperta con il motivo.
+  const saveAndCloseWithProgress = async () => {
+    // Il riferimento vale subito (lo stato React no): due click nello stesso istante avviano un solo salvataggio.
+    if (closingBusy.current) return;
+    closingBusy.current = true;
+    setClosing({ phase: 'saving', step: 'waiting', message: '' });
+    let ok = false;
+    try {
+      ok = await saveAndClose(() => persistInitiativeEvaluation(true, name => setClosing(prev => (prev.phase === 'saving' ? { ...prev, step: name } : prev))), () => {
+        resetInitiative();
+        setEditingRecordKey(null);
+        setStep(1);
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      });
+    } catch (error) { lastSaveError.current = error?.message || 'Errore imprevisto'; }
+    closingBusy.current = false;
+    if (ok) {
+      setClosing({ phase: 'done', step: 'done', message: '' });
+      setTimeout(() => setClosing(prev => (prev.phase === 'done' ? { phase: 'idle', step: '', message: '' } : prev)), 1100);
+    } else setClosing({ phase: 'failed', step: '', message: lastSaveError.current || 'Il salvataggio non è riuscito.' });
   };
 
   // ── Reset / iniziativa ──
   const resetInitiative = () => {
     setDevelopmentPlans({});
     setProjectPreparation(newProjectPreparation());
-    detailReviewJob.current++; setDetailReviews({}); setDetailReviewBusy(false); setDetailReviewProgress('');
+    detailReviewJob.current++; setDetailReviews({}); setDetailReviewBusy(false);
     setInitiative({ code: "", title: "", system: "", contractType: "", release: "", pmPoste: "", requirements: "", description: "" });
     setImportedInterventions([]);
-    setItems([]);
+    setItems([]); setOfferRemoved([]); setOfferNote(''); setLastSavedSignature('');
     setSuggestions([]);
     setTow({});
     // Azzera solo i valori del contratto/lotto corrente, così il useEffect li ripopola dai dati contratto
@@ -617,46 +673,95 @@ export default function ConfiguratorePage({ onUnauthorized, ambienteId, codiceCo
   };
 
   // ── Step 1: import Excel ──
-  const runDetailReview = async (reviewItems = items, reviewCatalog = catalog, reviewInterventions = importedInterventions, reviewLot = lot) => {
+  // Razionali scritti o condivisi dalla riga d'offerta. Il servizio e' lo stesso del pannello «Razionali e vincoli»: la voce nasce confermata per questa iniziativa e, solo se lo
+  // si sceglie, si condivide con le altre. L'elenco `rationale` si aggiorna: la firma delle righe cambia e queste risultano «da aggiornare».
+  const addRationaleFromRow = async (kind, text, interventionId) => {
+    const code = initiativeCode(initiative);
+    if (!code) throw new Error('Indica il codice GOTO dell’iniziativa: i razionali si salvano per iniziativa.');
+    const saved = await rationaleRequest('entries', { goto: code, kind, text, interventionId: interventionId || null, system: initiative.system });
+    setRationale(previous => mergeById(previous, [saved]));
+    toast('Razionale salvato. Rifai la verifica: l’AI lo leggerà.');
+  };
+  const shareRationaleFromRow = async (entry, shared) => {
+    const saved = await rationaleRequest(`entries/${entry.id}/${shared ? 'share' : 'unshare'}`, {});
+    setRationale(previous => mergeById(previous, [saved]));
+    toast(shared ? 'Condiviso: lo trovi nella Conoscenza storica AI e le altre iniziative dello stesso sistema potranno riprenderlo.' : 'Non più condiviso con le altre iniziative.');
+  };
+
+  // La verifica AI righe per righe. Premuto di nuovo, RIPARTE dalle righe non ancora verificate (o il cui contenuto e' cambiato) invece di rifare tutto;
+  // `force` rifa' tutte le righe. Se un gruppo fallisce lo si riprova, poi riga per riga: una riga che non riesce non butta via le altre.
+  const runDetailReview = async (reviewItems = items, reviewCatalog = catalog, reviewInterventions = importedInterventions, reviewLot = lot, withWindow = false, force = false, onlyIntervention = null) => {
     const job = ++detailReviewJob.current;
-    const rows = reviewItems.filter(item => item.imported).map((item, index) => detailReviewInput(item, reviewCatalog, reviewInterventions, selectedContractId, reviewLot, index));
+    // `onlyIntervention`: la verifica di UN intervento (le sue righe); le altre non si toccano e la finestra mostra solo quelle.
+    const rows = reviewItems.filter(item => item.imported && (onlyIntervention == null || String(item.interventionId) === String(onlyIntervention))).map((item, index) => detailReviewInput(item, reviewCatalog, reviewInterventions, selectedContractId, reviewLot, index, entriesForIntervention(rationale, item.interventionId)));
     if (!rows.length) return;
-    setDetailReviewBusy(true); setDetailReviewProgress(`Verifica AI: 0 / ${rows.length} righe`);
-    // Sequential bounded batches: each detail row has its own stable ID and result.
+    const known = detailReviewsRef.current;
+    const plan = planReview(rows, known, detailReviewSignature, { force: force || !withWindow });
+    const todo = plan.todo;
+    const total = rows.length; const already = plan.alreadyDone;
+    // «Da capo»: i giudizi delle righe che si rifanno si tolgono SUBITO. Altrimenti restano «verificate» finche' l'AI non risponde e, se la verifica si interrompe, «Riprendi» le
+    // crederebbe a posto (le vecchie risposte non sarebbero mai state rifatte). Cosi' una riga e' verificata solo se lo e' davvero in QUESTA esecuzione.
+    if (force && withWindow && todo.length) setDetailReviews(previous => { const next = { ...previous }; todo.forEach(input => { delete next[input.rowId]; }); return next; });
+    // Le righe come le mostra la finestra: chi sono (intervento, attivita', voce di catalogo) e, man mano, il giudizio dell'AI. Quelle gia' verificate partono col loro giudizio.
+    const windowRows = rows.map(input => ({ rowId: input.rowId, interventionId: input.intervention?.id || '', activity: input.detail?.description || input.intervention?.activity || input.intervention?.title || '', catalogName: input.catalogEntry?.name || '', review: reviewIsCurrent(known[input.rowId], input, detailReviewSignature) && !force && withWindow ? known[input.rowId] : null }));
+    if (withWindow) setReviewWindow({ open: true, phase: todo.length ? 'running' : 'done', done: already, total, rows: windowRows, error: '', resumed: plan.resumed, alreadyDone: already, failedRows: [], intervention: onlyIntervention });
+    if (!todo.length) { return; }
+    setDetailReviewBusy(true);
+    const showResults = (results, done) => { if (withWindow) setReviewWindow(previous => ({ ...previous, done, rows: previous.rows.map(row => { const found = results.find(r => r.rowId === row.rowId); return found ? { ...row, review: found } : row; }) })); };
+    const ask = async batch => {
+      // I razionali sono gia' dentro ogni riga (e quindi nella sua firma): si mandano cosi' come sono, in forma per l'AI.
+      const withKnowledge = batch.map(input => ({ ...input, confirmedRationale: knowledgeForAi(entriesForIntervention(rationale, input.intervention?.id)) }));
+      const response = await reviewOfferDetails({ contractId: selectedContractId, contractName: activeContract?.name || '', lot: reviewLot, rows: withKnowledge });
+      return parseDetailReviews(response, batch);
+    };
+    const failedRows = []; let finished = already; let lastError = '';
     try {
-      for (let offset = 0; offset < rows.length; offset += 5) {
+      for (const batch of chunk(todo, 5)) {
         if (detailReviewJob.current !== job) return;
-        const batch = rows.slice(offset, offset + 5);
-        let results;
-        try {
-          const withKnowledge = batch.map(input => ({ ...input, confirmedRationale: knowledgeForAi(entriesForIntervention(rationale, input.intervention?.id)) }));
-          const response = await reviewOfferDetails({ contractId: selectedContractId, contractName: activeContract?.name || '', lot: reviewLot, rows: withKnowledge });
-          results = parseDetailReviews(response, batch);
-        } catch (e) {
-          results = batch.map(input => ({ rowId: input.rowId, signature: detailReviewSignature(input), status: 'error', reason: e.message }));
+        let results = null;
+        // 1) il gruppo; 2) se fallisce, di nuovo (un errore passeggero e' comune); 3) se ancora fallisce, riga per riga.
+        for (let attempt = 0; attempt < 2 && !results; attempt += 1) {
+          try { results = await ask(batch); } catch (e) { lastError = e.message; if (!isRetryable(e.message)) break; if (detailReviewJob.current !== job) return; }
+        }
+        if (!results && isRetryable(lastError) && batch.length > 1) {
+          const single = [];
+          for (const input of batch) {
+            if (detailReviewJob.current !== job) return;
+            try { single.push(...await ask([input])); } catch (e) { lastError = e.message; single.push({ rowId: input.rowId, signature: detailReviewSignature(input), status: 'error', reason: e.message }); }
+          }
+          results = single;
+        }
+        if (!results) {
+          // errore definitivo (es. chiave AI): inutile insistere sulle altre righe
           if (detailReviewJob.current === job) {
-            setDetailReviews(previous => ({ ...previous, ...Object.fromEntries(results.map(r => [r.rowId, r])) }));
-            setDetailReviewProgress(`Verifica interrotta: ${e.message}`);
+            const reason = lastError;
+            if (withWindow) setReviewWindow(previous => ({ ...previous, phase: 'stopped', error: reason }));
           }
           return;
         }
         if (detailReviewJob.current !== job) return;
+        results.filter(r => r.status === 'error').forEach(r => failedRows.push(r.rowId));
         setDetailReviews(previous => ({ ...previous, ...Object.fromEntries(results.map(r => [r.rowId, r])) }));
-        setDetailReviewProgress(`Verifica AI: ${Math.min(offset + 5, rows.length)} / ${rows.length} righe`);
+        finished += batch.length;
+        showResults(results, finished);
       }
+      if (withWindow && detailReviewJob.current === job) { const allFailed = failedRows.length === todo.length && todo.length > 0; const reason = lastError; setReviewWindow(previous => ({ ...previous, phase: allFailed ? 'stopped' : 'done', done: total, failedRows, error: allFailed ? reason : '' })); }
     } finally { if (detailReviewJob.current === job) setDetailReviewBusy(false); }
   };
 
-  const handleImportExcel = async (file) => {
+  // `kind`: «offer» = Importa Tabella di Offerta; «estimator» = Importa da Estimatore Catalogo. Dopo la lettura il percorso e' lo STESSO (lotto, catalogo, verifica AI, revisione, integrazioni).
+  const handleImportExcel = async (file, kind = 'offer') => {
     if (!file) return;
-    detailReviewJob.current++; setDetailReviewBusy(false); setDetailReviewProgress('');
+    setEstimatorReport(null);
+    detailReviewJob.current++; setDetailReviewBusy(false);
     setMappedLoading(true);
     try {
-      let parsed = await parseInitiativeWorkbook(file, catalog);
+      const read = (target) => (kind === 'estimator' ? parseEstimatorWorkbook(file, target) : parseInitiativeWorkbook(file, target));
+      let parsed = await read(catalog);
       const importContract = allContracts.find(c => c.contractId === selectedContractId);
       const importLot = importContract?.lots?.find(l => l.active !== false && String(l.lotId) === parsed.lot);
       if (parsed.lot && !importLot) throw new Error("Il lotto del file non è disponibile nel contratto selezionato");
-      if (importLot) parsed = await parseInitiativeWorkbook(file, importLot.catalog || []);
+      if (importLot) parsed = await read(effectiveCatalog(importLot));
       if (parsed.lot && allContracts.find((c) => c.contractId === selectedContractId)?.lots?.some((l) => l.active !== false && String(l.lotId) === parsed.lot)) {
         setLot(parsed.lot);
       }
@@ -665,8 +770,7 @@ export default function ConfiguratorePage({ onUnauthorized, ambienteId, codiceCo
       setDevelopmentPlans({});
       setProjectPreparation(newProjectPreparation());
       setDetailReviews({});
-      // Start only after successful import; technical review never blocks import.
-      void runDetailReview(parsed.items, importLot?.catalog || catalog, parsed.interventions, parsed.lot || lot);
+      // La verifica AI NON parte da sola: chiama l'AI con la chiave dell'utente, quindi si avvia solo dal pulsante «Verifica con l'AI» (scheda «Verifica AI delle righe»).
       setSuggestions([]);
       setSourceWorkbookName(parsed.fileName);
       const importedInitiative = { ...initiative, code: parsed.code || initiative.code,
@@ -684,8 +788,9 @@ export default function ConfiguratorePage({ onUnauthorized, ambienteId, codiceCo
       } catch (e) {
         setImportHistoryError(`Excel importato, ma revisione non salvata: ${e.message} I dati importati restano nella pagina. Salva una revisione dal workspace dopo aver verificato lo storico.`);
       }
-      toast(`${parsed.interventions.length} interventi e ${parsed.items.length} dettagli importati; verifico possibili integrazioni`);
-      runGapAnalysis(parsed.interventions, importLot?.catalog || catalog);
+      if (kind === 'estimator' && parsed.estimator) setEstimatorReport({ fileName: parsed.fileName, code: parsed.code, title: parsed.title, ...parsed.estimator });
+      toast(`${parsed.interventions.length} interventi e ${parsed.items.length} dettagli importati${kind === 'estimator' ? ' dall’Estimatore Catalogo' : ''}; verifico possibili integrazioni`);
+      runGapAnalysis(parsed.interventions, importLot ? effectiveCatalog(importLot) : catalog);
     } catch (err) {
       toast("Importazione non riuscita: " + err.message);
     } finally {
@@ -695,7 +800,7 @@ export default function ConfiguratorePage({ onUnauthorized, ambienteId, codiceCo
 
   // ── Step 2: gap analysis (port da analyzeImportedGaps) ──
   const runGapAnalysis = (interventions, selectedCatalog = catalog) => {
-    setSuggestions(importedGapSuggestions(interventions, selectedCatalog));
+    setSuggestions(importedGapSuggestions(interventions, selectedCatalog, lot));
   };
 
   const safeParse = (s) => {
@@ -737,16 +842,22 @@ export default function ConfiguratorePage({ onUnauthorized, ambienteId, codiceCo
     });
     let ranked = [...scores].map(([id, score]) => ({ c: catalog.find((x) => x.id === id), score })).filter((x) => x.c && catalogEntryInScope(x.c, initiativeScopeText(initiative))).sort((a, b) => b.score - a.score).slice(0, 10);
     if (!ranked.length) ranked = catalog.filter(c => catalogEntryInScope(c, initiativeScopeText(initiative))).slice(0, 6).map((c) => ({ c, score: 1 }));
+    // Tipo (crea / modifica) e complessita' secondo i dettagli del catalogo: criteri per livello della voce, vedi catalogCriteria.js.
+    const requirementText = [initiative.title, initiative.description, initiative.requirements].filter(Boolean).join(" ");
     setSuggestions(
-      ranked.map(({ c, score }, i) => ({
-        id: c.id,
-        selected: i < Math.min(4, ranked.length),
-        type: source.match(/modific|adegua|evoluz|rientro/) ? "MODIFICA" : "REALIZZAZIONE",
-        complexity: "Medio",
-        qty: 1,
-        score,
-        reason: reasonFor(c, source),
-      }))
+      ranked.map(({ c, score }, i) => {
+        const decision = classify(requirementText || source, c, lot);
+        return {
+          id: c.id,
+          selected: i < Math.min(4, ranked.length),
+          type: decision.type,
+          complexity: decision.complexity,
+          needsReview: decision.needsReview,
+          qty: 1,
+          score,
+          reason: `${reasonFor(c, source)} ${decision.note}`,
+        };
+      })
     );
     setStep(2);
     } finally {
@@ -833,12 +944,15 @@ export default function ConfiguratorePage({ onUnauthorized, ambienteId, codiceCo
       contract: { id: selectedContractId, name: activeContract?.name || "" },
       lot,
       initiative,
-      catalog: catalog.map((c) => ({
+      // Il catalogo con i dettagli che servono a decidere tipo e complessita': descrizione del driver intera e criteri per livello (catalogCriteria.js).
+      catalog: catalogForAi(catalog, lot).map((c) => ({
         id:          c.id,
         name:        c.nome,
         area:        c.ambito,
-        description: c.descrizione || "",
-        prices:      c.prezzi || c.price || {},
+        description: c.descrizione,
+        criteria:    c.criteri,
+        types:       c.tipi,
+        prices:      (catalog.find((x) => String(x.id) === String(c.id)) || {}).prezzi || {},
       })),
       excelInterventions: importedInterventions.map((x) => ({
         id:          x.interventionId || x.id,
@@ -1002,10 +1116,12 @@ export default function ConfiguratorePage({ onUnauthorized, ambienteId, codiceCo
           next.push(s);
         }
         s.selected = true;
-        s.type = p.type === "REALIZZAZIONE" ? "REALIZZAZIONE" : "MODIFICA";
-        s.complexity = p.complexity || "Medio";
+        // Tipo e complessita' scritti dall'AI devono esistere con un prezzo per questa voce: se no si correggono e lo si scrive nel motivo.
+        const checked = validProposal(catalogItem, { type: p.type, complexity: p.complexity });
+        s.type = checked.type;
+        s.complexity = checked.complexity;
         s.qty = Math.max(0.01, Number(p.quantity) || 1);
-        s.reason = p.rationale || s.reason;
+        s.reason = [p.rationale || s.reason, checked.fixes.length ? `Correzione automatica: ${checked.fixes.join('; ')}.` : ''].filter(Boolean).join(' ');
         s.additionalInfo = [s.additionalInfo, p.additionalInfo, "Validato tramite secondo parere AI"].filter(Boolean).join(" · ");
       });
     setSuggestions(next);
@@ -1082,9 +1198,40 @@ export default function ConfiguratorePage({ onUnauthorized, ambienteId, codiceCo
     setItems(prev => prev.map(it => String(it.original?.catalogId) === String(originalId) ? { ...it, id: entry.id, catalogAssociation: { originalId, catalogId: entry.id, contractId: selectedContractId, lot } } : it));
     setImportedInterventions(prev => prev.map(iv => ({ ...iv, mappings: iv.mappings.map(m => String(m.original?.catalogId) === String(originalId) ? { ...m, catalogId: entry.id, name: entry.nome } : m) })));
   };
-  const removeItem = (key) => setItems((prev) => prev.filter((it) => it.key !== key));
+  const removeItem = (key) => {
+    const gone = items.find((it) => it.key === key);
+    if (gone?.proposedLine) setOfferRemoved([...offerRemovedRef.current, gone.proposedLine]);     // tolta a mano: non rientra da sola finche' l'intervento la vuole
+    setItems((prev) => prev.filter((it) => it.key !== key));
+  };
+
+  // ── TOW previsti (Revisione) ──
+  // Una quantita' scelta per TOW .1/.3/.4 si salva in `tow` (chiave «<TOW>_qty») e sostituisce il calcolo dalla %; per .2/.6 la quantita' e' `tow[<TOW>]` come sempre.
+  const changeTowQuantity = (key, value) => setTow((previous) => {
+    const next = { ...previous }; const n = key.split(".").pop();
+    if (MANUAL.includes(n)) { next[key] = value == null ? 0 : value; return next; }
+    if (value == null) delete next[qtyKey(key)]; else next[qtyKey(key)] = value;
+    return next;
+  });
+  const resetTowQuantity = (key) => setTow((previous) => { const next = { ...previous }; AUTO.forEach((n) => { const k = `TOW0${lot}.${n}`; if (key == null || key === k) delete next[qtyKey(k)]; }); return next; });
+  // «Arrotonda tutti per eccesso»: ogni quantita' (calcolata o scelta) sale al multiplo di 0,05; da quel momento e' una quantita' scelta.
+  const roundAllTow = () => setTow((previous) => {
+    const next = { ...previous };
+    AUTO.forEach((n) => {
+      const k = `TOW0${lot}.${n}`; const price = towPricesMap[k];
+      const row = autoTowRow({ key: k, computedAmount: calculationFromPercent.autoTow[k] || 0, unitPrice: price, tow: previous });
+      if (row.quantity != null && price > 0) next[qtyKey(k)] = roundUp(row.quantity);
+    });
+    MANUAL.forEach((n) => { const k = `TOW0${lot}.${n}`; if (Number(previous[k]) > 0) next[k] = roundUp(previous[k]); });
+    return next;
+  });
 
   // ── Calcolo ──
+  // Gli stessi euro che darebbe il calcolo dalla SOLA % di impatto (senza le quantita' scelte in Revisione): servono a mostrare quanto una quantita' scelta si discosta.
+  const calculationFromPercent = useMemo(
+    () => calc({ items: items.map((it) => ({ ...it, unit: it.unit ?? defaultPrice(it, { catalog, priceMode, builtin: isBuiltin }) })), lot, contractId: initiativeContractId, archiveContractId: selectedContractId,
+      tow5Share, towPercentages, tow, discount, contingency, catalog, priceMode, builtin: isBuiltin }),
+    [items, lot, initiativeContractId, selectedContractId, tow5Share, towPercentages, tow, discount, contingency, catalog, priceMode, activeContract] // eslint-disable-line react-hooks/exhaustive-deps
+  );
   const calculation = useMemo(
     () =>
       calc({
@@ -1103,8 +1250,10 @@ export default function ConfiguratorePage({ onUnauthorized, ambienteId, codiceCo
         catalog,
         priceMode,
         builtin: isBuiltin,
+        // TOW .1/.3/.4 con una quantita' scelta dall'utente (Revisione): gli euro sono quantita' x prezzo unitario
+        towOverrides: buildTowOverrides({ tow, lot, prices: towPricesMap }),
       }),
-    [items, lot, initiativeContractId, selectedContractId, tow5Share, towPercentages, tow, discount, contingency, catalog, priceMode, activeContract] // eslint-disable-line react-hooks/exhaustive-deps
+    [items, lot, initiativeContractId, selectedContractId, tow5Share, towPercentages, tow, discount, contingency, catalog, priceMode, activeContract, towPricesMap] // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   const mappingCount = useMemo(() => importedInterventions.reduce((n, x) => n + (x.mappings?.length || 0), 0), [importedInterventions]);
@@ -1147,21 +1296,102 @@ export default function ConfiguratorePage({ onUnauthorized, ambienteId, codiceCo
     return () => { alive = false; };
   }, [ambienteId]);
 
-  const deleteArchiveRecord = async (id) => {
-    if (!window.confirm("Eliminare definitivamente questa iniziativa memorizzata?")) return;
-    try {
-      await deleteConfiguratoreRecord(id);
-      loadArchive();
-      toast("Iniziativa eliminata");
-    } catch (error) {
-      toast("Eliminazione non riuscita: " + error.message);
+  // Eliminare un'iniziativa salvata: finestra di conferma (dice cosa sparisce e cosa resta); con la valutazione se ne va anche lo sviluppo salvato.
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const askDeleteArchiveRecord = (record) => {
+    const evaluation = typeof record.payload === "string" ? safeParse(record.payload) : record.payload || {};
+    setDeleteTarget({ id: record.Id || record.id, ...initiativeLabel(record, evaluation) });
+  };
+  const deleteArchiveRecord = async () => {
+    const result = await deleteConfiguratoreRecord(deleteTarget.id);                       // se fallisce la finestra resta aperta e mostra il motivo
+    if (result && result.deleted === false) { loadArchive(); throw new Error("L’iniziativa non risulta più salvata: ho aggiornato l’elenco."); }
+    setDeleteTarget(null); loadArchive();
+    toast("Iniziativa eliminata");
+  };
+
+  // Dalla riga di «Analisi condivise e revisioni»: si elimina l'INIZIATIVA intera (revisioni condivise + offerta salvata + sviluppo). Prima l'analisi, che e' quella che puo'
+  // essere rifiutata (revisione approvata): se viene rifiutata non sparisce nulla. Poi le offerte salvate dello stesso GOTO; se questo secondo passo fallisce l'analisi e' gia'
+  // andata e si puo' riprovare (l'analisi gia' eliminata non e' un errore).
+  const sameGoto = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+  const offersOfGoto = (goto) => archiveRecords.filter(rec => {
+    const payload = typeof rec.payload === "string" ? safeParse(rec.payload) : rec.payload || {};
+    return sameGoto(payload.initiative?.code, goto);
+  });
+  const askDeleteWorkspace = (revision) => {
+    const state = safeParse(revision.payload);
+    setDeleteTarget({ kind: 'workspace', code: revision.goto, title: state.title || revision.goto, offers: offersOfGoto(revision.goto).map(rec => rec.Id || rec.id) });
+  };
+  const deleteWorkspaceInitiative = async () => {
+    await deleteWorkspace(deleteTarget.code);
+    for (const id of deleteTarget.offers) {
+      try { await deleteConfiguratoreRecord(id); }
+      catch (error) { refreshWorkspaceArchive(); loadArchive(); throw new Error(`Le revisioni condivise sono state eliminate, ma l’offerta salvata no (${error.message}). Premi di nuovo «Elimina definitivamente» per riprovare.`); }
     }
+    setDeleteTarget(null); refreshWorkspaceArchive(); loadArchive();
+    toast("Iniziativa eliminata");
   };
 
   const [editingRecordKey, setEditingRecordKey] = useState(null); // chiave del record aperto per modifica
 
+  // ── Percorso passo dopo passo: lo stato di ogni step viene dai dati veri della pagina ──
+  const [offerVisitedFor, setOfferVisitedFor] = useState('');
+  const identityKey = String(initiative.code || initiative.title || '').trim().toLowerCase();
+  useEffect(() => { if (step === 3 && identityKey) setOfferVisitedFor(identityKey); }, [step, identityKey]);
+  // La valutazione e' «salvata e senza modifiche» se la firma dei dati che il salvataggio scrive e' uguale a quella dell'ultimo salvataggio riuscito (o dell'apertura di una valutazione salvata).
+  const [lastSavedSignature, setLastSavedSignature] = useState('');
+  const currentSignature = useMemo(() => JSON.stringify([initiative, items, tow, discount, contingency, economyNotes, selectedAppIds, importedInterventions]), [initiative, items, tow, discount, contingency, economyNotes, selectedAppIds, importedInterventions]);
+  const currentSignatureRef = useRef(''); useEffect(() => { currentSignatureRef.current = currentSignature; }, [currentSignature]);
+  const [reopenedKey, setReopenedKey] = useState(null);
+  useEffect(() => { if (reopenedKey) { setLastSavedSignature(currentSignatureRef.current); setReopenedKey(null); } }, [reopenedKey]);       // riaperta dall'archivio: i dati caricati sono quelli salvati
+  const [handedOff] = useState(false);
+  const workflow = useMemo(() => configuratorFlow({
+    code: initiative.code, title: initiative.title, systemChosen: !!(String(initiative.system || '').trim() || selectedAppIds.length),
+    documents: documentCount, confirmedRationales: (rationale || []).filter(entry => entry.status === 'confermata').length, proposedPending: (rationale || []).filter(entry => entry.status === 'proposta').length,
+    interventionsConfirmed: solutionProgress.proposed?.confirmed || 0, interventionsProposed: solutionProgress.proposed?.proposed || 0, catalogReady: catalog.length > 0,
+    solutionFilled: solutionProgress.filled || 0, solutionTotal: solutionProgress.total || 0,
+    offerItems: items.length, offerTotal: items.length ? euro.format(calculation.total) : '', offerVisited: offerVisitedFor === identityKey && !!identityKey,
+    saved: !!editingRecordKey && !!lastSavedSignature && lastSavedSignature === currentSignature, hasChanges: !!editingRecordKey && lastSavedSignature !== currentSignature, handedOff,
+  }), [initiative.code, initiative.title, initiative.system, selectedAppIds, documentCount, rationale, solutionProgress, catalog.length, items.length, calculation.total, offerVisitedFor, identityKey, editingRecordKey, lastSavedSignature, currentSignature, handedOff]);
+  const goToWorkflowStep = target => {
+    const to = target.go || {};
+    if (to.step) setStep(to.step);
+    if (to.section) { setStep(1); setTimeout(() => openSection(to.section), 60); }
+    else window.scrollTo?.({ top: 0, behavior: 'smooth' });
+    if (to.step === 4) persistInitiativeEvaluation(false);
+    if (target.id === 'handoff' && onNavigate) persistInitiativeEvaluation(false).then(ok => { if (ok) onNavigate('sviluppo'); });
+  };
+
+
+  // ── Interventi proposti dall'AI e confermati → voci dell'offerta ──
+  // La Soluzione dice quali interventi sono confermati; l'offerta (items) deve avere le loro voci di catalogo. `proposalsRef` tiene l'ultimo elenco; `offerRemoved` le righe che una persona
+  // ha tolto a mano dall'offerta (non rientrano da sole finche' l'intervento le vuole).
+  const proposalsRef = useRef({ code: '', proposed: [] });
+  const [offerNote, setOfferNote] = useState('');
+  const offerRemovedRef = useRef([]);
+  const setOfferRemoved = (list) => { offerRemovedRef.current = list; };
+  const itemsRef = useRef([]);
+  useEffect(() => { itemsRef.current = items; }, [items]);
+  const applyProposalsToOffer = (proposed, { additiveOnly = false, say = true } = {}) => {
+    const current = itemsRef.current;
+    const options = { exclusions: offerRemovedRef.current, additiveOnly };
+    const change = describeChange(current, proposed, options);
+    if (!change.added && !change.removed) return;
+    const next = syncItems(current, proposed, options); itemsRef.current = next; setItems(next);
+    if (say) {
+      const parts = [];
+      if (change.added) parts.push(`${change.added} ${change.added === 1 ? 'voce è entrata' : 'voci sono entrate'} nell’offerta`);
+      if (change.removed) parts.push(`${change.removed} ${change.removed === 1 ? 'voce è uscita' : 'voci sono uscite'} dall’offerta`);
+      const text = `${parts.join(' e ')}. Controlla i prezzi nel passo 3 «Offerta» e salva la valutazione.`;
+      setOfferNote(text); toast(text);
+    }
+  };
+  // Cambia la soluzione (anche al caricamento): le voci mancanti si AGGIUNGONO sempre; non si toglie nulla da uno stato appena letto.
+  const onProposalsLoaded = ({ code, proposed }) => { proposalsRef.current = { code, proposed }; applyProposalsToOffer(proposed, { additiveOnly: true, say: false }); };
+  // Una persona conferma, scarta, ripristina o modifica un intervento: l'offerta segue, aggiungendo e togliendo.
+  const onProposalsEdited = (proposed) => { proposalsRef.current = { ...proposalsRef.current, proposed }; applyProposalsToOffer(proposed); };
+
    const reworkInitiative = (record) => {
-    detailReviewJob.current++; setDetailReviewBusy(false); setDetailReviewProgress('');
+    detailReviewJob.current++; setDetailReviewBusy(false);
     const payload = typeof record.payload === "string" ? safeParse(record.payload) : record.payload || {};
     // NON cambiare selectedContractId: è usato per caricare gli applicativi (sempre "poste-tet-2025").
     // Il contract_id del record è solo per identificare l'iniziativa nel DB — già gestito da
@@ -1194,6 +1424,7 @@ export default function ConfiguratorePage({ onUnauthorized, ambienteId, codiceCo
     }
     // Memorizza la chiave del record esistente per sovrascrivere al salvataggio
     setEditingRecordKey(record.record_key || null);
+    setReopenedKey(record.record_key || null);                 // dopo il prossimo disegno la firma attuale diventa quella «salvata»
     setStep(1);
     toast(`Valutazione "${record.title}" riaperta — modifica e premi "Salva valutazione" per aggiornarla`);
     setShowArchive(false);
@@ -1219,7 +1450,7 @@ export default function ConfiguratorePage({ onUnauthorized, ambienteId, codiceCo
     setTow(snapshot.tow || {}); setTowPercentages(snapshot.towPercentages || {});
     setEconomyNotes(snapshot.economicNotes || ''); setSourceWorkbookName(snapshot.sourceWorkbookName || '');
     setAiProposals(snapshot.aiProposals || null);
-    detailReviewJob.current++; setDetailReviewBusy(false); setDetailReviewProgress(''); setDetailReviews(snapshot.detailReviews || {});
+    detailReviewJob.current++; setDetailReviewBusy(false); setDetailReviews(snapshot.detailReviews || {});
     setSelectedAppIds(snapshot.selectedAppIds || []); setSelectedAppId(snapshot.selectedAppIds?.[0] || '');
     setTechProfile(null);
     return true;
@@ -1848,10 +2079,13 @@ Rispondi ESCLUSIVAMENTE con un oggetto JSON valido con questa struttura (nessun 
         {showArchive && <div className="workspace-library">
           <h4 className="initiative-library-section-title">Analisi condivise e revisioni <span>{workspaceRecords.length}</span></h4>
           {!workspaceRecords.length && <p>Nessuna analisi condivisa salvata in questo ambiente.</p>}
-          {workspaceRecords.map(r => <button type="button" className="workspace-library-row" key={r.id} onClick={() => openWorkspace(r)}>
-            <span className="initiative-card-code">{r.goto}</span><strong className="initiative-card-title">{JSON.parse(r.payload).title}</strong>
-            <span className="initiative-card-meta"><span className="initiative-revision-pill">Revisione {r.version}</span>{r.author} · {new Date(r.createdAt).toLocaleString('it-IT')}</span>
-          </button>)}
+          {workspaceRecords.map(r => <div className="workspace-library-item" key={r.id}>
+            <button type="button" className="workspace-library-row" onClick={() => openWorkspace(r)}>
+              <span className="initiative-card-code">{r.goto}</span><strong className="initiative-card-title">{JSON.parse(r.payload).title}</strong>
+              <span className="initiative-card-meta"><span className="initiative-revision-pill">Revisione {r.version}</span>{r.author} · {new Date(r.createdAt).toLocaleString('it-IT')}</span>
+            </button>
+            {canEditInitiative && <button type="button" className="workspace-library-delete" aria-label={`Elimina iniziativa ${r.goto}`} title="Elimina l’iniziativa" onClick={() => askDeleteWorkspace(r)}>✕</button>}
+          </div>)}
         </div>}
         {showArchive && archiveRecords.length > 0 && (
           <div className="initiative-saved-offers"><h4 className="initiative-library-section-title">Offerte salvate <span>{archiveRecords.length}</span></h4>
@@ -1885,7 +2119,7 @@ Rispondi ESCLUSIVAMENTE con un oggetto JSON valido con questa struttura (nessun 
                   </div>
                   <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
                      {isCurrentlyEditing && <span className="tow-active-tag">Iniziativa attiva</span>}
-                     <button aria-label={`Elimina iniziativa ${ini.code || ini.title || rec.title}`} style={{ ...btnStyles.danger, fontSize: 12, padding: "10px 12px" }} onClick={e => { e.stopPropagation(); deleteArchiveRecord(rec.Id || rec.id); }}>✕</button>
+                     {canEditInitiative && <button aria-label={`Elimina iniziativa ${ini.code || ini.title || rec.title}`} style={{ ...btnStyles.danger, fontSize: 12, padding: "10px 12px" }} onClick={e => { e.stopPropagation(); askDeleteArchiveRecord(rec); }}>✕</button>}
                   </div>
                 </div>
               );
@@ -1904,17 +2138,17 @@ Rispondi ESCLUSIVAMENTE con un oggetto JSON valido con questa struttura (nessun 
            </button>
          ); })}
          <button
-           style={{ ...btnStyles.primary, marginLeft: "auto", background: "linear-gradient(135deg,#102a47 0%,#1a73e8 100%)" }}
-           onClick={async () => {
-              await saveAndClose(() => persistInitiativeEvaluation(true), () => {
-                resetInitiative();
-                setEditingRecordKey(null);
-                setStep(1);
-                window.scrollTo({ top: 0, behavior: "smooth" });
-              });
-           }}>
-           Salva e Chiudi
+           style={{ ...btnStyles.primary, marginLeft: "auto", background: "linear-gradient(135deg,#102a47 0%,#1a73e8 100%)", opacity: closing.phase === 'saving' ? .7 : 1 }}
+           disabled={closing.phase === 'saving'}
+           aria-busy={closing.phase === 'saving'}
+           onClick={saveAndCloseWithProgress}>
+           {closing.phase === 'saving' ? "Salvataggio…" : "Salva e Chiudi"}
          </button>
+         <ReviewProgress open={reviewWindow.open} phase={reviewWindow.phase} done={reviewWindow.done} total={reviewWindow.total} entries={reviewWindow.rows} error={reviewWindow.error} resumed={reviewWindow.resumed} alreadyDone={reviewWindow.alreadyDone} failedRows={reviewWindow.failedRows}
+           onResume={() => runDetailReview(items, catalog, importedInterventions, lot, true, false, reviewWindow.intervention)} onRestart={() => runDetailReview(items, catalog, importedInterventions, lot, true, true, reviewWindow.intervention)}
+           onClose={() => setReviewWindow(previous => ({ ...previous, open: false }))}
+           onStop={() => { detailReviewJob.current++; setDetailReviewBusy(false); setReviewWindow(previous => ({ ...previous, phase: 'stopped', error: 'Hai interrotto la verifica.' })); }} />
+         <SaveProgress phase={closing.phase} step={closing.step} message={closing.message} onDismiss={() => setClosing({ phase: 'idle', step: '', message: '' })} title="Salvataggio dell’iniziativa in corso" />
        </nav>
 
       {/* Chi altro lavora sullo stesso GOTO, e la chat: la stessa di Sviluppo iniziative. Serve il codice GOTO: e' lui a identificare l'iniziativa per tutti. */}
@@ -1940,7 +2174,13 @@ Rispondi ESCLUSIVAMENTE con un oggetto JSON valido con questa struttura (nessun 
         {selectedTowPriceSource && <p>Fonte prezzi: {selectedTowPriceSource.name} · Lotto {lot}</p>}
       </section>}
       <div style={{ marginBottom: 20 }}>
-        <h2 style={{ margin: 0, color: "#102a47", fontSize: 23, letterSpacing: "-0.5px" }}>{STEPS[step - 1]}</h2>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap", marginBottom: 12 }}>
+          <WorkflowButton label="Percorso passo dopo passo" flow={workflow} title="Come preparare un’iniziativa senza Excel"
+            subtitle="Dall’iniziativa vuota all’offerta e ai dati per Sviluppo. Lo stato di ogni passo viene dai tuoi dati." onGo={goToWorkflowStep} canGo={canEditInitiative}
+            footer="Se hai la Tabella di Offerta o l’Estimatore di Poste, importali dal passo 1 e salta i passi sui razionali e sugli interventi." />
+        </div>
+        <h2 style={{ margin: 0, color: "#102a47", fontSize: 23, letterSpacing: "-0.5px", display: "flex", alignItems: "center", gap: 6 }}>{STEPS[step - 1]}
+          <HelpHint topic={[HELP.stepIniziativa, HELP.stepInterventi, HELP.stepOfferta, HELP.stepRevisione][step - 1]} label={`Passo ${step} · ${STEPS[step - 1]}`} /></h2>
         <p style={styles.hint}>{[
           "Definisci il contesto dell'iniziativa e collega i dati del cliente.",
           "Valuta gli interventi e integra le proposte del catalogo.",
@@ -1998,18 +2238,26 @@ Rispondi ESCLUSIVAMENTE con un oggetto JSON valido con questa struttura (nessun 
       {step === 1 && (
         <div className="init-sections">
           {/* 1 · Dati iniziativa */}
-          <SectionRow number="1" id="sezione-dati" title="Dati iniziativa" open={isOpen('dati')} onToggle={() => toggleSection('dati')} keepMounted
+          <SectionRow help={HELP.datiIniziativa} number="1" id="sezione-dati" title="Dati iniziativa" open={isOpen('dati')} onToggle={() => toggleSection('dati')} keepMounted
             facts={[initiative.code && `GOTO ${initiative.code}`, initiative.title, initiative.system && `Sistema ${initiative.system}`, initiative.pmPoste && `PM ${initiative.pmPoste}`, importedInterventions.length > 0 && `${importedInterventions.length} interventi`, selectedAppIds.length > 0 && `${selectedAppIds.length} applicativi`]}
             status={initiative.code || initiative.title ? undefined : 'Da compilare'} tone={initiative.code || initiative.title ? 'neutral' : 'warn'}>
             <div ref={initiativeFieldsRef} style={{ ...styles.card, marginTop: 12, scrollMarginTop: 20 }}>
               <div className="init-card-head">
                 <h3 style={{ margin: 0 }}>Dati iniziativa</h3>
-                <label className={`init-import${mappedLoading ? ' is-busy' : ''}`} title="Carica il workbook dell’iniziativa (foglio con ID_INTERVENTO + foglio DettaglioInterventi) per compilare i dati e gli interventi">
-                  {mappedLoading ? 'Elaborazione in corso…' : 'Importa Tabella di Offerta'}
-                  <input type="file" accept=".xlsx" hidden disabled={mappedLoading} aria-label="Importa Tabella di Offerta"
-                    onChange={(e) => { if (e.target.files[0]) handleImportExcel(e.target.files[0]); e.target.value = ""; }} />
-                </label>
+                <span className="init-imports">
+                  <label className={`init-import${mappedLoading ? ' is-busy' : ''}`} title="Carica il workbook dell’iniziativa (foglio con ID_INTERVENTO + foglio DettaglioInterventi) per compilare i dati e gli interventi">
+                    {mappedLoading ? 'Elaborazione in corso…' : 'Importa Tabella di Offerta'}
+                    <input type="file" accept=".xlsx" hidden disabled={mappedLoading} aria-label="Importa Tabella di Offerta"
+                      onChange={(e) => { if (e.target.files[0]) handleImportExcel(e.target.files[0], 'offer'); e.target.value = ""; }} />
+                  </label>
+                  <label className={`init-import init-import-estimator${mappedLoading ? ' is-busy' : ''}`} title="Carica un Estimatore Catalogo (fogli INIZIATIVA e DettaglioInterventi): importa interventi, attività e anche le ore uomo per fase">
+                    {mappedLoading ? 'Elaborazione in corso…' : 'Importa da Estimatore Catalogo'}
+                    <input type="file" accept=".xlsx" hidden disabled={mappedLoading} aria-label="Importa da Estimatore Catalogo"
+                      onChange={(e) => { if (e.target.files[0]) handleImportExcel(e.target.files[0], 'estimator'); e.target.value = ""; }} />
+                  </label>
+                </span>
               </div>
+              {estimatorReport && <EstimatorImportReport report={estimatorReport} onClose={() => setEstimatorReport(null)} />}
               <div style={styles.grid2}>
                 <label style={styles.label}>Codice GOTO
                   <input style={styles.input} value={initiative.code} onChange={(e) => setInitiative((i) => ({ ...i, code: e.target.value }))} />
@@ -2203,25 +2451,25 @@ Rispondi ESCLUSIVAMENTE con un oggetto JSON valido con questa struttura (nessun 
           </SectionRow>
 
           {/* 2 · Workspace documentale */}
-          <SectionRow number="2" id="sezione-documenti" title="Workspace documentale" open={isOpen('documenti')} onToggle={() => toggleSection('documenti')} keepMounted={hasInitiative}
+          <SectionRow help={HELP.workspaceDocumentale} number="2" id="sezione-documenti" title="Workspace documentale" open={isOpen('documenti')} onToggle={() => toggleSection('documenti')} keepMounted={hasInitiative}
             facts={hasInitiative ? [libraryFacts] : ['Apri o crea un’iniziativa per usarlo']} status={hasInitiative ? undefined : 'Bloccato'} tone={hasInitiative ? 'neutral' : 'lock'}>
             <LibraryPanel initiative={initiative} canEdit={canEditInitiative} onSummary={setLibraryFacts} />
           </SectionRow>
 
           {/* 3 · Razionali e vincoli con l'AI */}
-          <SectionRow number="3" id="sezione-razionali" title="Razionali e vincoli con l’AI" open={isOpen('razionali')} onToggle={() => toggleSection('razionali')} keepMounted={hasInitiative}
+          <SectionRow help={HELP.razionali} number="3" id="sezione-razionali" title="Razionali e vincoli con l’AI" open={isOpen('razionali')} onToggle={() => toggleSection('razionali')} keepMounted={hasInitiative}
             facts={hasInitiative ? rationaleFacts(rationale) : ['Apri o crea un’iniziativa per usarlo']} status={hasInitiative ? undefined : 'Bloccato'} tone={hasInitiative ? 'neutral' : 'lock'}>
             <RationalePanel initiative={initiative} interventions={importedInterventions} onKnowledge={setRationale} applications={applicationBriefs(applications, selectedAppIds)} />
           </SectionRow>
 
           {/* 4 · Soluzione */}
-          <SectionRow number="4" id="sezione-soluzione" title="Soluzione" open={isOpen('soluzione')} onToggle={() => toggleSection('soluzione')} keepMounted={hasInitiative}
+          <SectionRow help={HELP.soluzione} number="4" id="sezione-soluzione" title="Soluzione" open={isOpen('soluzione')} onToggle={() => toggleSection('soluzione')} keepMounted={hasInitiative}
             facts={hasInitiative ? solutionFacts(solutionProgress) : ['Apri o crea un’iniziativa per usarla']} status={!hasInitiative ? 'Bloccata' : solutionProgress.dirty ? 'Non salvata' : undefined} tone={!hasInitiative ? 'lock' : solutionProgress.dirty ? 'warn' : 'neutral'}>
-            <SolutionPanel initiative={initiative} contractId={initiativeContractId} lot={lot} interventions={importedInterventions} knowledge={rationale} applications={applicationContextFor(initiative.system, applications, lot)} catalog={catalog} applicationBriefs={applicationBriefs(applications, selectedAppIds)} canEdit={canEditInitiative} author={currentUserName} onProgress={setSolutionProgress} />
+            <SolutionPanel initiative={initiative} contractId={initiativeContractId} lot={lot} interventions={importedInterventions} onProposals={onProposalsLoaded} onProposalsEdit={onProposalsEdited} offerNote={offerNote} knowledge={rationale} applications={applicationContextFor(initiative.system, applications, lot)} catalog={catalog} applicationBriefs={applicationBriefs(applications, selectedAppIds)} canEdit={canEditInitiative} author={currentUserName} onProgress={setSolutionProgress} />
           </SectionRow>
 
           {/* 5 · Analisi condivisa */}
-          <SectionRow number="5" id="sezione-analisi" title="Analisi condivisa" open={isOpen('analisi')} onToggle={() => toggleSection('analisi')} keepMounted={hasInitiative}
+          <SectionRow help={HELP.analisiCondivisa} number="5" id="sezione-analisi" title="Analisi condivisa" open={isOpen('analisi')} onToggle={() => toggleSection('analisi')} keepMounted={hasInitiative}
             facts={hasInitiative ? analysisFacts(workspaceContext) : ['Inserisci il codice GOTO per usarla']} status={hasInitiative ? undefined : 'Bloccata'} tone={hasInitiative ? 'neutral' : 'lock'}>
           {importHistoryError && <p role="alert">{importHistoryError}</p>}
           <InitiativeWorkspace key={`${ambienteId}:${editingRecordKey || 'new'}:${workspaceReload}`} initiative={initiative} roles={myRoles} onContextChange={setWorkspaceContext}
@@ -2230,7 +2478,7 @@ Rispondi ESCLUSIVAMENTE con un oggetto JSON valido con questa struttura (nessun 
           </SectionRow>
 
           {/* 6 · Codice sorgente */}
-          <SectionRow number="6" id="sezione-codice" title="Codice sorgente" open={isOpen('codice')} onToggle={() => toggleSection('codice')} keepMounted
+          <SectionRow help={HELP.codiceSorgente} number="6" id="sezione-codice" title="Codice sorgente" open={isOpen('codice')} onToggle={() => toggleSection('codice')} keepMounted
             facts={sourceFacts(selectedAppIds, applications, techProfile)}>
             {/* ── Codice sorgente: una riga per app selezionata ── */}
             <div style={{ ...styles.card, background: "#eef5ff", borderColor: "#cbdcf5", borderLeft: "4px solid #1a73e8" }}>
@@ -2347,10 +2595,11 @@ Rispondi ESCLUSIVAMENTE con un oggetto JSON valido con questa struttura (nessun 
           </SectionRow>
 
           {/* 7 · Conoscenza dell'iniziativa */}
-          <SectionRow number="7" id="sezione-conoscenza" title="Conoscenza dell’Iniziativa" open={isOpen('conoscenza')} onToggle={() => toggleSection('conoscenza')} keepMounted
+          <SectionRow help={HELP.conoscenza} number="7" id="sezione-conoscenza" title="Conoscenza dell’Iniziativa" open={isOpen('conoscenza')} onToggle={() => toggleSection('conoscenza')} keepMounted
             facts={knowledgeFacts({ rationale, libraryFacts, solutionProgress, importedInterventions, mappingCount, tow5Total })}>
             <KnowledgeOverview initiative={initiative} rationale={rationale} solution={solutionProgress} interventions={importedInterventions} mappingCount={mappingCount} tow5Total={tow5Total} library={libraryFacts} onOpen={openSection} />
-           <CatalogReconciliation items={items} catalog={catalog} contractName={activeContract?.name || builtinContract.name} lotDescription={activeLot?.name} contractId={selectedContractId} interventions={importedInterventions} reviews={detailReviews} reviewBusy={detailReviewBusy} reviewProgress={detailReviewProgress} onReview={() => runDetailReview()} lot={lot} builtin={isBuiltin} recovery={activeLot?.catalogPriceRecovery} onAssign={assignCatalog} onApply={(key, unit) => updateItem(key, { unit })} />
+           <RealignOfferedPrices items={items} lot={activeLot} onApply={next => { setItems(next); toast("Prezzi offerti applicati: salva la valutazione per renderli definitivi."); }} />
+           <CatalogReconciliation items={items} catalog={catalog} contractName={activeContract?.name || builtinContract.name} lotDescription={activeLot?.name} contractId={selectedContractId} interventions={importedInterventions} reviews={detailReviews} reviewBusy={detailReviewBusy} onReview={options => runDetailReview(items, catalog, importedInterventions, lot, true, !!options?.force)} onRestartReview={() => runDetailReview(items, catalog, importedInterventions, lot, true, true)} rationale={rationale} onAddRationale={addRationaleFromRow} onShareRationale={shareRationaleFromRow} canEditRationale={canEditInitiative} onReviewIntervention={id => runDetailReview(items, catalog, importedInterventions, lot, true, false, id)} lot={lot} builtin={isBuiltin} recovery={activeLot?.catalogPriceRecovery} onAssign={assignCatalog} />
            {importedInterventions.length > 0 && (
              <div style={styles.card}>
                <strong>{importedInterventions.length} interventi, {mappingCount} valorizzazioni di catalogo, TOW .5 {euro.format(tow5Total)}.</strong>
@@ -2620,6 +2869,7 @@ Rispondi ESCLUSIVAMENTE con un oggetto JSON valido con questa struttura (nessun 
                        {s.additionalInfo === "Proposta AI" && (
                          <span style={{ marginLeft: 8, background: "#ede9fe", color: "#6d28d9", borderRadius: 4, padding: "1px 6px", fontSize: 10, fontWeight: 700 }}>✦ AI</span>
                        )}
+                       {s.needsReview && <span style={{ marginLeft: 8, background: "#fff4d6", color: "#7a4b00", borderRadius: 4, padding: "1px 6px", fontSize: 10, fontWeight: 700 }}>Da verificare</span>}
                      </div>
                      <strong style={{ fontSize: 14, display: "block", marginBottom: 4 }}>{esc(cc.nome)}</strong>
                      {cc.descrizione && (
@@ -2632,6 +2882,16 @@ Rispondi ESCLUSIVAMENTE con un oggetto JSON valido con questa struttura (nessun 
                          <span style={{ fontWeight: 600 }}>Motivo proposta: </span>{s.reason}
                        </p>
                      )}
+                     {(() => {
+                       // I criteri di complessità della voce, con il livello scelto in evidenza: per controllare a colpo d'occhio se tipo e complessità sono giustificati.
+                       const criteria = criteriaOf(cc, lot);
+                       if (!criteria) return <p style={{ margin: "6px 0 0", fontSize: 11, color: "#7a8ba1" }}>Questa voce non ha criteri di complessità scritti nel catalogo.</p>;
+                       return <details style={{ marginTop: 6 }}><summary style={{ cursor: "pointer", fontSize: 12, color: "#1a5276" }}>Criteri di complessità della voce</summary>
+                         {["Semplice", "Medio", "Complesso"].filter((level) => criteria[level]).map((level) => (
+                           <p key={level} style={{ margin: "4px 0", fontSize: 11.5, lineHeight: 1.45, padding: "6px 8px", borderRadius: 5, background: level === s.complexity ? "#e8f6ef" : "#f7f9fb", border: level === s.complexity ? "1px solid #bfe5cf" : "1px solid #eef2f6" }}>
+                             <strong>{level}{level === s.complexity ? " · scelto" : ""}:</strong> {criteria[level]}</p>
+                         ))}</details>;
+                     })()}
                    </div>
                  </label>
                  <p className="suggestion-explanation">Questa voce del catalogo è una possibile integrazione per l’intervento <strong>{s.interventionId || gid}</strong>. Controlla attività, motivazione, tipo, complessità e quantità; selezionala solo se necessaria e non già coperta dalle righe esistenti. Il suggerimento non è un’attività approvata.</p>
@@ -2746,6 +3006,9 @@ Rispondi ESCLUSIVAMENTE con un oggetto JSON valido con questa struttura (nessun 
                      </summary>
                      <div style={{ padding: "8px 14px 12px", background: "#f8f9fa", fontSize: 12, borderTop: "1px solid #eef2f5" }}>
                        <div style={{ color: "#444", lineHeight: 1.6, marginBottom: 8 }}>{esc(cc.descrizione || "Nessuna descrizione disponibile.")}</div>
+                       {cc.descrizioni && ["Semplice", "Medio", "Complesso"].filter(f => cc.descrizioni[f]).map(f => (
+                         <div key={f} style={{ color: "#444", lineHeight: 1.5, fontSize: 12, marginBottom: 6 }}><strong>{f}:</strong> {esc(cc.descrizioni[f])}</div>
+                       ))}
                        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
                          {["REALIZZAZIONE", "MODIFICA"].map(tipo => {
                            const p = cc.prezzi?.[tipo] || {};
@@ -2769,7 +3032,8 @@ Rispondi ESCLUSIVAMENTE con un oggetto JSON valido con questa struttura (nessun 
       {/* STEP 3: OFFERTA */}
       {step === 3 && (
         <div>
-          <CatalogReconciliation items={items} catalog={catalog} contractName={activeContract?.name || builtinContract.name} lotDescription={activeLot?.name} contractId={selectedContractId} interventions={importedInterventions} reviews={detailReviews} reviewBusy={detailReviewBusy} reviewProgress={detailReviewProgress} onReview={() => runDetailReview()} lot={lot} builtin={isBuiltin} recovery={activeLot?.catalogPriceRecovery} onAssign={assignCatalog} onApply={(key, unit) => updateItem(key, { unit })} />
+          <RealignOfferedPrices items={items} lot={activeLot} onApply={next => { setItems(next); toast("Prezzi offerti applicati: salva la valutazione per renderli definitivi."); }} />
+           <CatalogReconciliation items={items} catalog={catalog} contractName={activeContract?.name || builtinContract.name} lotDescription={activeLot?.name} contractId={selectedContractId} interventions={importedInterventions} reviews={detailReviews} reviewBusy={detailReviewBusy} onReview={options => runDetailReview(items, catalog, importedInterventions, lot, true, !!options?.force)} onRestartReview={() => runDetailReview(items, catalog, importedInterventions, lot, true, true)} rationale={rationale} onAddRationale={addRationaleFromRow} onShareRationale={shareRationaleFromRow} canEditRationale={canEditInitiative} onReviewIntervention={id => runDetailReview(items, catalog, importedInterventions, lot, true, false, id)} lot={lot} builtin={isBuiltin} recovery={activeLot?.catalogPriceRecovery} onAssign={assignCatalog} />
           <InitiativeBanner />
           <div style={{ ...styles.card }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
@@ -2990,7 +3254,6 @@ Rispondi ESCLUSIVAMENTE con un oggetto JSON valido con questa struttura (nessun 
       )}
 
       {/* STEP 4: REVISIONE */}
-      {step === 4 && <OfferWorkbookExport key={`${initiative.code}:${lot}`} initiative={initiative} items={items} interventions={importedInterventions} catalog={catalog} lot={lot} prices={{ ...towPricesMap, [`TOW0${lot}.2`]: towPricesMap[`TOW0${lot}.2`] || tow[`TOW0${lot}.2_price`] || 0 }} priceError={towPriceResolution.error} discount={discount} contingency={contingency} percentages={towPercentages?.[initiativeContractId]?.[lot]} multiplier={calculation.towMultiplier} tow={tow} canManage={canEditInitiative} />}
       {step === 4 && (
         <div>
           <InitiativeBanner />
@@ -3074,6 +3337,11 @@ Rispondi ESCLUSIVAMENTE con un oggetto JSON valido con questa struttura (nessun 
             })()}
           </div>
 
+          <TowReview lot={lot} computed={calculationFromPercent.autoTow} prices={towPricesMap} tow={tow} readOnly={!canEditInitiative}
+            onChange={changeTowQuantity} onRoundAll={roundAllTow} onResetAuto={resetTowQuantity} />
+
+          <OfferWorkbookExport key={`${initiative.code}:${lot}`} initiative={initiative} items={items} interventions={importedInterventions} catalog={catalog} lot={lot} prices={{ ...towPricesMap, [`TOW0${lot}.2`]: towPricesMap[`TOW0${lot}.2`] || tow[`TOW0${lot}.2_price`] || 0 }} priceError={towPriceResolution.error} discount={discount} contingency={contingency} percentages={towPercentages?.[initiativeContractId]?.[lot]} multiplier={calculation.towMultiplier} tow={tow} canManage={canEditInitiative} />
+
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
             <button style={btnStyles.primary} onClick={() => persistInitiativeEvaluation()}>Salva valutazione</button>
             <button style={btnStyles.secondary} onClick={() => setStep(3)}>← Offerta</button>
@@ -3101,6 +3369,12 @@ Rispondi ESCLUSIVAMENTE con un oggetto JSON valido con questa struttura (nessun 
           </div>
         )}
 
+      {deleteTarget && (deleteTarget.kind === 'workspace'
+        ? <DeleteInitiativeDialog initiative={{ code: deleteTarget.code, title: deleteTarget.title }} onConfirm={deleteWorkspaceInitiative} onCancel={() => setDeleteTarget(null)}
+            removes={`tutte le revisioni condivise di questa analisi${deleteTarget.offers.length ? `, ${deleteTarget.offers.length === 1 ? 'l’offerta salvata' : `le ${deleteTarget.offers.length} offerte salvate`} con lo stesso GOTO e il relativo sviluppo salvato` : ''}.`}
+            keeps="i razionali, i documenti allegati e la conoscenza storica, che servono alle iniziative simili. Un’analisi con decisioni o revisioni approvate la può eliminare solo un SuperAdmin."
+          />
+        : <DeleteInitiativeDialog initiative={deleteTarget} onConfirm={deleteArchiveRecord} onCancel={() => setDeleteTarget(null)} />)}
       {toastMsg && (
         <div role="status" aria-live="polite" style={styles.toast}>
           {toastMsg}

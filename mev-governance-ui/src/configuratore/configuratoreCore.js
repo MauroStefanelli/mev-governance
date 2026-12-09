@@ -287,7 +287,9 @@ export function defaultPrice(it, { catalog, priceMode, builtin }) {
 
 export const itemPrice = (it, ctx) => it.unit ?? defaultPrice(it, ctx);
 
-export function calc({ items, lot, contractId, archiveContractId, tow5Share = 65, towPercentages, tow, discount, contingency, catalog, priceMode, builtin }) {
+// `towOverrides`: gli euro dei TOW .1/.3/.4 per cui l'utente ha SCELTO una quantita' (quantita' x prezzo unitario): sostituiscono il calcolo da % di impatto. Senza override
+// il risultato e' esattamente quello di sempre.
+export function calc({ items, lot, contractId, archiveContractId, tow5Share = 65, towPercentages, tow, discount, contingency, catalog, priceMode, builtin, towOverrides = {} }) {
   const ctx = { catalog, priceMode, builtin };
   const cat = items.reduce((a, it) => a + itemPrice(it, ctx) * it.qty, 0);
   // Formula TOW automatici (TOW02.1, 02.3, 02.4):
@@ -301,7 +303,10 @@ export function calc({ items, lot, contractId, archiveContractId, tow5Share = 65
   const prefix = `TOW0${lot}.`;
   const pct = towPercentages?.[contractId]?.[lot] || { 1: 0, 3: 0, 4: 0 };
   const autoTow = {};
-  ["1", "3", "4"].forEach((n) => { autoTow[prefix + n] = allocationBase * (Number(pct[n]) || 0) / 100; });
+  ["1", "3", "4"].forEach((n) => {
+    const key = prefix + n;
+    autoTow[key] = Object.prototype.hasOwnProperty.call(towOverrides, key) ? Number(towOverrides[key]) || 0 : allocationBase * (Number(pct[n]) || 0) / 100;
+  });
   const autoTotal = Object.values(autoTow).reduce((a, v) => a + v, 0);
   const manualTotal = ["2", "6"].reduce((a, n) => {
     const k = prefix + n;
@@ -378,10 +383,14 @@ export const downloadBlob = (name, blob) => {
 //           interventions, items } senza toccare il DOM.
 // ============================================================
 
-export async function parseInitiativeWorkbook(file, catalog) {
+// `options.sheetName`: il foglio che contiene gli interventi. Senza, e' il primo foglio (la Tabella di Offerta). L'Estimatore Catalogo ha come primo foglio «COSTI INTERNI» (nascosto,
+// con gli interventi di un'altra iniziativa): per lui gli interventi sono in «INIZIATIVA» (vedi estimatorImport.js).
+export async function parseInitiativeWorkbook(file, catalog, options = {}) {
   const sourceWorkbookData = await file.arrayBuffer();
   const sheets = await readWorkbookSheets(sourceWorkbookData);
-  const rows = sheets[0].rows;
+  const mainSheet = options.sheetName ? sheets.find((s) => excelHeader(s.name) === excelHeader(options.sheetName)) : sheets[0];
+  if (!mainSheet) throw new Error(`Non trovo il foglio «${options.sheetName}».`);
+  const rows = mainSheet.rows;
   const detailSheet = sheets.find((s) => excelHeader(s.name) === "dettagliointerventi");
   const meta = String(rows[0]?.[0] || "");
   const headAt = rows.findIndex((r) => r.some((v) => ["idintervento", "id_intervento"].includes(excelHeader(v))));
@@ -494,8 +503,9 @@ export async function parseInitiativeWorkbook(file, catalog) {
   if (!interventions.length) throw new Error("Nessun intervento trovato");
   if (!importedItems.length) throw new Error("Quantità di catalogo non riconosciute");
 
-  const code = meta.match(/Codice:\s*([^\n\r]+)/i)?.[1]?.trim() || "";
-  const title = meta.match(/Titolo:\s*([^\n\r]+)/i)?.[1]?.trim() || "";
+  // Codice e titolo si fermano a fine riga: con «Codice:» VUOTO il vecchio `\s*` attraversava l'a capo e prendeva la riga del titolo come codice («Titolo: Bonifica SGT»).
+  const code = meta.match(/Codice:[ \t]*([^\n\r]*)/i)?.[1]?.trim() || "";
+  const title = meta.match(/Titolo:[ \t]*([^\n\r]*)/i)?.[1]?.trim() || "";
   const systems = [...new Set(interventions.map((x) => x.sistema).filter(Boolean))];
   const requirements = [...new Set(interventions.map((x) => x.requisiti).filter(Boolean))];
 

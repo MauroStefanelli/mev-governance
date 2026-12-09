@@ -31,6 +31,8 @@ public class AppDbContext : DbContext
     public DbSet<UserRole> UserRoles => Set<UserRole>();
     public DbSet<AppRolePermission> AppRolePermissions => Set<AppRolePermission>();
     public DbSet<TeamMember> TeamMembers => Set<TeamMember>();
+    public DbSet<TeamAbsence> TeamAbsences => Set<TeamAbsence>();
+    public DbSet<TeamHoliday> TeamHolidays => Set<TeamHoliday>();
     public DbSet<InitiativeRevision> InitiativeRevisions => Set<InitiativeRevision>();
     public DbSet<InitiativeDocument> InitiativeDocuments => Set<InitiativeDocument>();
     public DbSet<InitiativeDocumentEvent> InitiativeDocumentEvents => Set<InitiativeDocumentEvent>();
@@ -50,6 +52,8 @@ public class AppDbContext : DbContext
         if (_schema != "public")
             modelBuilder.HasDefaultSchema(_schema);
 
+        modelBuilder.Entity<TeamAbsence>().HasIndex(a => new { a.AmbienteId, a.TeamMemberId, a.Day }).IsUnique();
+        modelBuilder.Entity<TeamHoliday>().HasIndex(h => new { h.AmbienteId, h.Day }).IsUnique();
         base.OnModelCreating(modelBuilder);
     }
 }

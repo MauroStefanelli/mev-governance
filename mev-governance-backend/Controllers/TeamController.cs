@@ -79,6 +79,7 @@ public class TeamController : BaseController
         var ambienteId = GetAmbienteId();
         var item = _db.TeamMembers.FirstOrDefault(t => t.Id == id && t.AmbienteId == ambienteId);
         if (item == null) return NotFound();
+        _db.TeamAbsences.RemoveRange(_db.TeamAbsences.Where(a => a.AmbienteId == ambienteId && a.TeamMemberId == id));   // le sue ferie non restano orfane
         _db.TeamMembers.Remove(item);
         _db.SaveChanges();
         return NoContent();
@@ -91,13 +92,27 @@ public class TeamController : BaseController
     {
         var ambienteId = GetAmbienteId();
         var existing = _db.TeamMembers.Where(t => t.AmbienteId == ambienteId).ToList();
-        _db.TeamMembers.RemoveRange(existing);
-
+        // Chi c'era e c'e' ancora (stesso nome) resta LA STESSA riga, con lo stesso Id: cosi' le sue ferie e i suoi permessi non si perdono.
+        var byName = new Dictionary<string, Queue<TeamMember>>();
+        foreach (var member in existing) { var key = Services.AbsenceCalendar.NameKey(member.Risorsa); if (!byName.TryGetValue(key, out var queue)) byName[key] = queue = new Queue<TeamMember>(); queue.Enqueue(member); }
+        var kept = new HashSet<int>();
         foreach (var req in rows)
-            _db.TeamMembers.Add(MapFromRequest(req, ambienteId));
+        {
+            var fresh = MapFromRequest(req, ambienteId);
+            if (byName.TryGetValue(Services.AbsenceCalendar.NameKey(fresh.Risorsa), out var queue) && queue.Count > 0)
+            {
+                var current = queue.Dequeue(); kept.Add(current.Id);
+                fresh.Id = current.Id; _db.Entry(current).CurrentValues.SetValues(fresh);
+            }
+            else _db.TeamMembers.Add(fresh);
+        }
+        var gone = existing.Where(m => !kept.Contains(m.Id)).ToList();
+        var goneIds = gone.Select(m => m.Id).ToList();
+        _db.TeamAbsences.RemoveRange(_db.TeamAbsences.Where(a => a.AmbienteId == ambienteId && goneIds.Contains(a.TeamMemberId)));
+        _db.TeamMembers.RemoveRange(gone);
 
         _db.SaveChanges();
-        return Ok(new { imported = rows.Count });
+        return Ok(new { imported = rows.Count, kept = kept.Count, removed = gone.Count });
     }
 
     // ── Helper ────────────────────────────────────────────────────────────────

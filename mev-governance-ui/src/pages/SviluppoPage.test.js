@@ -2,13 +2,14 @@ import React from 'react';
 import { render, screen, fireEvent, waitFor, within, cleanup } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import SviluppoPage from './SviluppoPage';
+import PageManual from '../components/help/PageManual';
 import { IDBFactory } from 'fake-indexeddb';
 import { resetSourceLibrary } from '../configuratore/sourceLibrary';
 import * as service from '../services/mevService';
 
 jest.mock('../services/mevService', () => ({
   getConfiguratoreRecords: jest.fn(), getConfiguratoreContracts: jest.fn(), upsertConfiguratoreRecord: jest.fn(), getSharedApplications: jest.fn(),
-  analyzeDevelopmentWithAi: jest.fn(), prepareActivityDevelopment: jest.fn(), generateActivityCode: jest.fn(), developmentRequest: jest.fn(),
+  analyzeDevelopmentWithAi: jest.fn(), prepareActivityDevelopment: jest.fn(), generateActivityCode: jest.fn(), developmentRequest: jest.fn(), deleteConfiguratoreRecord: jest.fn(),
 }));
 const evaluation = { initiative: { code: 'GOTO1', title: 'Invio prenotazione', system: 'NPSO' }, lot: '2', contractId: 'C1',
   items: [{ sourceRowId: 'detail-1', interventionId: 'I1', reason: 'Prima attività' }, { sourceRowId: 'detail-2', interventionId: 'I1', reason: 'Seconda attività' }] };
@@ -217,4 +218,131 @@ test('a source folder chosen once is still there when Sviluppo is opened again: 
   await openFirst();
   expect(await screen.findByText(/2 file selezionati/)).toBeInTheDocument(); expect(screen.getByRole('checkbox', { name: /npso/ })).toBeChecked();
   expect(screen.getByRole('button', { name: 'Aggiungi o aggiorna una cartella' })).toBeInTheDocument();
+});
+
+describe('deleting a saved initiative from «Sviluppo iniziative»', () => {
+  const mount = (roles = ['Developer']) => render(<SviluppoPage ambienteId={1} codiceContratto="C1" role={roles[0]} roles={roles} />);
+  const deleteButton = () => screen.queryByRole('button', { name: 'Elimina iniziativa GOTO1' });
+  beforeEach(() => { offer.Id = 'abc-1'; service.deleteConfiguratoreRecord.mockResolvedValue({ deleted: true, developmentDeleted: 1 }); });
+  afterEach(() => { delete offer.Id; });
+
+  test.each([['Developer'], ['Admin'], ['SuperAdmin']])('a %s sees the delete button on every initiative of the list', async role => {
+    mount([role]); await screen.findByText('Invio prenotazione'); expect(deleteButton()).toBeInTheDocument();
+  });
+  test.each([['Manager'], ['Bid Manager'], ['Client'], ['Editor']])('a %s does NOT see it', async role => {
+    mount([role]); await screen.findByText('Invio prenotazione'); expect(deleteButton()).toBeNull();
+  });
+  test('the button is NOT inside the row button (a button inside a button is invalid and would open the initiative)', async () => {
+    mount(); await screen.findByText('Invio prenotazione');
+    expect(deleteButton().closest('button.dev-list-row')).toBeNull();
+    fireEvent.click(deleteButton()); expect(await screen.findByRole('alertdialog')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Percorso di sviluppo')).toBeNull();                 // non ha aperto l'iniziativa
+  });
+  test('pressing it asks first, says what disappears and what stays, and deletes NOTHING yet', async () => {
+    mount(); await screen.findByText('Invio prenotazione'); fireEvent.click(deleteButton());
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent('Eliminare questa iniziativa?'); expect(dialog).toHaveTextContent('GOTO1'); expect(dialog).toHaveTextContent('Invio prenotazione');
+    expect(dialog).toHaveTextContent('Sparisce'); expect(dialog).toHaveTextContent('lo sviluppo salvato'); expect(dialog).toHaveTextContent('Resta'); expect(dialog).toHaveTextContent('L’operazione non si può annullare');
+    expect(service.deleteConfiguratoreRecord).not.toHaveBeenCalled();
+  });
+  test('«Annulla» (and Escape) close it without deleting; the initiative is still in the list', async () => {
+    mount(); await screen.findByText('Invio prenotazione');
+    fireEvent.click(deleteButton()); fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Annulla' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    fireEvent.click(deleteButton()); fireEvent.keyDown(document, { key: 'Escape' }); expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(service.deleteConfiguratoreRecord).not.toHaveBeenCalled(); expect(screen.getByText('Invio prenotazione')).toBeInTheDocument();
+  });
+  test('«Elimina definitivamente» deletes THAT record and the list is reloaded', async () => {
+    mount(); await screen.findByText('Invio prenotazione'); fireEvent.click(deleteButton());
+    const calls = service.getConfiguratoreRecords.mock.calls.length;
+    service.getConfiguratoreRecords.mockImplementation(async params => ({ records: params.entity_type === 'initiative_evaluation' ? [] : [] }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Elimina definitivamente' }));
+    await waitFor(() => expect(service.deleteConfiguratoreRecord).toHaveBeenCalledWith('abc-1'));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('Invio prenotazione')).toBeNull());
+    expect(service.getConfiguratoreRecords.mock.calls.length).toBeGreaterThan(calls);
+    expect(screen.getByText(/Nessuna iniziativa valutata/)).toBeInTheDocument();
+  });
+  test('when the server refuses, the window stays open with the reason and the initiative is NOT removed from the list', async () => {
+    service.deleteConfiguratoreRecord.mockRejectedValue(new Error('Errore eliminazione record configuratore'));
+    mount(); await screen.findByText('Invio prenotazione'); fireEvent.click(deleteButton());
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Elimina definitivamente' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Errore eliminazione record configuratore');
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument(); expect(screen.getByText('Invio prenotazione')).toBeInTheDocument();
+    expect(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Elimina definitivamente' })).not.toBeDisabled();       // si puo' riprovare
+  });
+  test('an initiative already deleted by a colleague says so and the list is refreshed', async () => {
+    service.deleteConfiguratoreRecord.mockResolvedValue({ deleted: false, developmentDeleted: 0 });
+    mount(); await screen.findByText('Invio prenotazione'); fireEvent.click(deleteButton());
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Elimina definitivamente' }));
+    await waitFor(() => expect(service.getConfiguratoreRecords.mock.calls.length).toBeGreaterThan(2));
+  });
+});
+
+describe('the «?» help buttons of «Sviluppo iniziative»', () => {
+  beforeEach(() => { HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); }; HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); }; });
+  test('the list has its «?», and opening it explains what to do with real labels', async () => {
+    render(<SviluppoPage ambienteId={1} codiceContratto="C1" />); await screen.findByText('Invio prenotazione');
+    fireEvent.click(screen.getByRole('button', { name: 'Come si usa: Iniziative valutate' })); const panel = screen.getByRole('dialog', { name: 'Come si usa: Iniziative valutate' });
+    expect(panel).toHaveTextContent('Cerca per GOTO, titolo o sistema'); expect(panel).toHaveTextContent('«0 attività»'.replace(/[«»]/g, '')); expect(panel).toHaveTextContent('la prima volta si apre «Fonti»');
+  });
+  test('inside an initiative the «?» is the one of the PHASE you are in, and it changes when you change phase', async () => {
+    await openFirst();
+    expect(screen.getByRole('button', { name: 'Come si usa: Fase Fonti' })).toBeInTheDocument();
+    fireEvent.click(within(bar()).getByRole('button', { name: /Schede/ })); expect(screen.getByRole('button', { name: 'Come si usa: Fase Schede' })).toBeInTheDocument(); expect(screen.queryByRole('button', { name: 'Come si usa: Fase Fonti' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Come si usa: Fase Schede' })); expect(screen.getByRole('dialog')).toHaveTextContent('Prepara scheda con AI');
+  });
+  test('each of the six phases has ITS OWN help (different text), and its link opens the chapter of that phase of the manual of Sviluppo', async () => {
+    // In the app the manual of Sviluppo lives in the top bar (App.js), next to the page: the test mounts both, as the app does.
+    render(<><PageManual page="sviluppo" role="Developer" roles={['Developer']} /><SviluppoPage ambienteId={1} codiceContratto="C1" role="Developer" roles={['Developer']} /></>);
+    fireEvent.click(await screen.findByText('Invio prenotazione')); await screen.findByLabelText('Percorso di sviluppo'); const seen = new Set();
+    for (const [phase, chapter, mustSay] of [['Fonti', 'Fase 1', 'Seleziona cartella sorgenti'], ['Schede', 'Fase 2', 'Prepara scheda con AI'], ['Progetto', 'Fase 3', 'Genera progetto di avvio ZIP'], ['Codice', 'Fase 4', 'Genera codice / workflow per questa attività'], ['Consegna', 'Fase 5', 'Genera ZIP richiesta modifica codice'], ['Verifica', 'Fase 6', 'Evidenze di verifica']]) {
+      fireEvent.click(within(bar()).getByRole('button', { name: new RegExp(phase) })); fireEvent.click(screen.getByRole('button', { name: `Come si usa: Fase ${phase}` }));
+      const panel = screen.getByRole('dialog', { name: `Come si usa: Fase ${phase}` }); expect(panel).toHaveTextContent(mustSay); seen.add(panel.textContent);
+      fireEvent.click(within(panel).getByRole('button', { name: 'Apri il capitolo completo del manuale →' }));
+      expect(document.querySelector('dialog.tow-manual h3').textContent).toMatch(new RegExp(`^${chapter}`)); fireEvent.click(screen.getByRole('button', { name: 'Chiudi manuale' }));
+    }
+    expect(seen.size).toBe(6);
+  });
+  test('the «?» of the list does not open the initiative (it is not inside the row)', async () => {
+    render(<SviluppoPage ambienteId={1} codiceContratto="C1" />); await screen.findByText('Invio prenotazione');
+    fireEvent.click(screen.getByRole('button', { name: 'Come si usa: Iniziative valutate' })); expect(screen.queryByLabelText('Percorso di sviluppo')).toBeNull();
+  });
+});
+
+// ---- Percorso passo dopo passo (workflow grafico) ----
+const wfButton = () => screen.getByRole('button', { name: /Percorso passo dopo passo/ });
+const wfDialog = () => screen.getByRole('dialog');
+describe('Sviluppo: percorso passo dopo passo', () => {
+  test('the list has the button too: it shows the steps in order, without «go» buttons, because no initiative is open yet', async () => {
+    render(<SviluppoPage ambienteId={1} codiceContratto="C1" />); await screen.findByText('Invio prenotazione');
+    fireEvent.click(wfButton()); expect(within(wfDialog()).getAllByRole('listitem')).toHaveLength(8); expect(within(wfDialog()).queryByRole('button', { name: /Vai qui|Apri questo passo|Rivedi/ })).toBeNull();
+  });
+  test('inside an initiative the button says which step is next, and it is the same as the phase bar says (sources first)', async () => {
+    await openFirst(); expect(wfButton()).toHaveTextContent('Prossimo:'); fireEvent.click(wfButton());
+    const current = wfDialog().querySelector('[aria-current="step"]'); expect(current).toHaveTextContent('Collega i sorgenti'); expect(wfDialog()).toHaveTextContent('Apri l’iniziativa');
+  });
+  test('«Vai qui» on the next step moves to the right phase and closes the dialog', async () => {
+    await openFirst(); goToSheets(); expect(screen.getByRole('region', { name: 'Fase: Schede' })).toBeInTheDocument();
+    fireEvent.click(wfButton()); fireEvent.click(within(wfDialog()).getByRole('button', { name: 'Vai qui →' }));
+    expect(screen.queryByRole('dialog')).toBeNull(); expect(screen.getByRole('region', { name: 'Fase: Fonti' })).toBeInTheDocument();
+  });
+  test('the save step only becomes «the next» when the cards are defined, and then the delivery step stops waiting once it is saved', async () => {
+    await openFirst(); goToSheets(); fireEvent.click(screen.getByText('Attività 1'));
+    fireEvent.change(screen.getAllByLabelText('Soluzione tecnica')[0], { target: { value: 'x' } });
+    fireEvent.click(wfButton()); expect(wfDialog().querySelector('[aria-current="step"]')).not.toHaveTextContent('Salva lo sviluppo'); expect(wfDialog()).toHaveTextContent('salva prima lo sviluppo'); fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.click(screen.getByText('Salva sviluppo')); await waitFor(() => expect(screen.queryByText('Modifiche non salvate')).toBeNull());
+    fireEvent.click(wfButton()); expect(wfDialog()).not.toHaveTextContent('salva prima lo sviluppo');
+  });
+  test('after a save, a NEW edit takes the «saved» away again: the delivery waits for the save once more', async () => {
+    await openFirst(); goToSheets(); fireEvent.click(screen.getByText('Attività 1'));
+    fireEvent.change(screen.getAllByLabelText('Soluzione tecnica')[0], { target: { value: 'x' } }); fireEvent.click(screen.getByText('Salva sviluppo')); await waitFor(() => expect(screen.queryByText('Modifiche non salvate')).toBeNull());
+    fireEvent.click(wfButton()); expect(wfDialog()).not.toHaveTextContent('salva prima lo sviluppo'); fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.change(screen.getAllByLabelText('Soluzione tecnica')[0], { target: { value: 'xy' } }); expect(screen.getByText('Modifiche non salvate')).toBeInTheDocument();
+    fireEvent.click(wfButton()); expect(wfDialog()).toHaveTextContent('salva prima lo sviluppo'); expect(within(wfDialog()).getAllByText('Salva lo sviluppo')[0].closest('li')).toHaveTextContent('modifiche da salvare');
+  });
+  test('«Salva lo sviluppo» does not change phase: it brings the person to the save button', async () => {
+    await openFirst(); goToSheets(); fireEvent.click(wfButton()); const scroll = jest.fn(); window.HTMLElement.prototype.scrollIntoView = scroll;
+    fireEvent.click(within(wfDialog()).getAllByText('Salva lo sviluppo')[0].closest('li').querySelector('.wf-go')); expect(screen.getByRole('region', { name: 'Fase: Schede' })).toBeInTheDocument(); await waitFor(() => expect(scroll).toHaveBeenCalled()); expect(screen.getByText('Salva sviluppo')).toBeDisabled();   // niente da salvare: si scorre soltanto, senza focus su un tasto spento
+  });
 });

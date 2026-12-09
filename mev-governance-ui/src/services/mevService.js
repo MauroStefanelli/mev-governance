@@ -162,6 +162,18 @@ export async function workspaceRequest(path, body) {
   return response.json();
 }
 
+// Elimina tutte le revisioni condivise di un GOTO (l'«analisi condivisa»). Se una e' approvata solo un SuperAdmin puo': il motivo arriva nel messaggio.
+export async function deleteWorkspace(code) {
+  const response = await fetchWithRefresh(`${API_BASE_URL}/api/configuratore/workspaces/${encodeURIComponent(code)}`, { method: 'DELETE', headers: authHeaders() });
+  if (!response.ok) {
+    const details = await response.json().catch(() => ({}));
+    const error = new Error(details.message || `Eliminazione dell’analisi non riuscita (errore ${response.status}).`);
+    error.status = response.status;
+    throw error;
+  }
+  return response.json();
+}
+
 export async function workspaceDocument(code, { file, id, remove = false } = {}) {
   const form = file ? new FormData() : null;
   if (file) form.append('file', file);
@@ -185,6 +197,24 @@ const offerTemplateRequest = async (path, { method = 'GET', form, blob } = {}) =
   if (!response.ok) throw new Error((await response.json().catch(() => ({}))).message || `Modello Excel: errore ${response.status}`);
   return blob ? response.blob() : response.json();
 };
+// «Voci di catalogo offerti»: i prezzi offerti dopo l'aggiudicazione, accanto al catalogo di gara del lotto (mai sopra).
+const offeredCatalogRequest = async (path, { method = 'GET', form, blob, json } = {}) => {
+  const response = await fetchWithRefresh(`${API_BASE_URL}/api/configuratore/offered-catalog${path}`, {
+    method, headers: { Authorization: `Bearer ${localStorage.getItem('jwt') || ''}`, ...(json ? { 'Content-Type': 'application/json' } : {}) }, ...(form ? { body: form } : json ? { body: JSON.stringify(json) } : {}),
+  });
+  if (!response.ok) { const body = await response.json().catch(() => ({})); const error = new Error(body.message || `Catalogo offerto: errore ${response.status}`); error.errors = body.errors || []; error.warnings = body.warnings || []; throw error; }
+  return blob ? response.blob() : response.json();
+};
+const offeredForm = (file, contractId, lot) => { const form = new FormData(); form.append('file', file); form.append('contractId', contractId); form.append('lot', String(lot)); return form; };
+const offeredQuery = (contractId, lot) => `?contractId=${encodeURIComponent(contractId)}&lot=${encodeURIComponent(lot)}`;
+export const offeredCatalogLots = () => offeredCatalogRequest('/lots');
+export const offeredCatalogTable = (contractId, lot) => offeredCatalogRequest(`/table${offeredQuery(contractId, lot)}`);
+export const saveOfferedCatalogTable = (contractId, lot, stamp, rows) => offeredCatalogRequest('/table', { method: 'PUT', json: { contractId, lot: String(lot), stamp, rows } });
+export const downloadOfferedCatalogTemplate = (contractId, lot) => offeredCatalogRequest(`/template${offeredQuery(contractId, lot)}`, { blob: true });
+export const previewOfferedCatalog = (file, contractId, lot) => offeredCatalogRequest('/preview', { method: 'POST', form: offeredForm(file, contractId, lot) });
+export const importOfferedCatalog = (file, contractId, lot) => offeredCatalogRequest('/import', { method: 'POST', form: offeredForm(file, contractId, lot) });
+export const removeOfferedCatalog = (contractId, lot) => offeredCatalogRequest(offeredQuery(contractId, lot), { method: 'DELETE' });
+
 export const offerTemplateStatus = lot => offerTemplateRequest(`template?lot=${encodeURIComponent(lot)}`);
 export const uploadOfferTemplate = (file, lot) => { const form = new FormData(); form.append('file', file); form.append('lot', String(lot)); return offerTemplateRequest('template', { method: 'POST', form }); };
 export const downloadOfferTemplate = (lot, version) => offerTemplateRequest(`template/file?lot=${encodeURIComponent(lot)}${version ? `&version=${version}` : ''}`, { blob: true });
@@ -1776,4 +1806,38 @@ export const repairContractLinks = async (toContractId, { preview = false } = {}
   const body = await response.json().catch(() => ({}));
   if (!response.ok) { const error = new Error(body.message || (response.status === 404 ? "Il backend non espone ancora la riparazione dei collegamenti: aggiorna il backend DEV." : `Riparazione collegamenti: errore ${response.status}`)); error.status = response.status; error.details = body; throw error; }
   return body;
+};
+
+// ── Team · Ferie e permessi ──────────────────────────────────────────────────
+const absenceFail = async (response, fallback) => { const body = await response.json().catch(() => ({})); throw new Error(body.message || `${fallback} (${response.status})`); };
+export const getAbsences = async (from, to) => {
+  const r = await fetchWithRefresh(`${API_BASE_URL}/api/team/absences?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, { headers: authHeaders() });
+  if (r.status === 401) throw new Error("401");
+  if (!r.ok) await absenceFail(r, "Errore caricamento ferie");
+  return r.json();
+};
+const absenceWrite = async (path, method, body, fallback) => {
+  const r = await fetchWithRefresh(`${API_BASE_URL}/api/team/absences/${path}`, { method, headers: authHeaders(), body: body === undefined ? undefined : JSON.stringify(body) });
+  if (r.status === 401) throw new Error("401");
+  if (!r.ok) await absenceFail(r, fallback);
+  return r.status === 204 ? null : r.json();
+};
+export const setAbsenceDay = (memberId, day, kind) => absenceWrite("day", "PUT", { memberId, day, kind: kind || null }, "Salvataggio non riuscito");
+export const setAbsenceRange = (memberId, from, to, kind, overwriteExisting = false) => absenceWrite("range", "PUT", { memberId, from, to, kind: kind || null, overwriteExisting }, "Salvataggio non riuscito");
+export const addTeamHoliday = (day, name) => absenceWrite("holidays", "POST", { day, name }, "Festività non salvata");
+export const deleteTeamHoliday = (id) => absenceWrite(`holidays/${id}`, "DELETE", undefined, "Festività non eliminata");
+const absenceForm = (file, extra = {}) => { const form = new FormData(); form.append("file", file); Object.entries(extra).forEach(([key, value]) => form.append(key, typeof value === "string" ? value : String(value))); return form; };
+const absenceUpload = async (path, form, fallback) => {
+  const r = await fetchWithRefresh(`${API_BASE_URL}/api/team/absences/${path}`, { method: "POST", headers: { Authorization: `Bearer ${localStorage.getItem("jwt") || ""}` }, body: form });
+  if (r.status === 401) throw new Error("401");
+  if (!r.ok) await absenceFail(r, fallback);
+  return r.json();
+};
+export const previewAbsenceImport = (file) => absenceUpload("import/preview", absenceForm(file), "File non letto");
+export const applyAbsenceImport = (file, matches, { replace = false, addClosures = false } = {}) => absenceUpload("import/apply", absenceForm(file, { matches: JSON.stringify(matches), replace, addClosures }), "Importazione non riuscita");
+export const downloadAbsencesExcel = async (from, to) => {
+  const r = await fetchWithRefresh(`${API_BASE_URL}/api/team/absences/export?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, { headers: authHeaders() });
+  if (r.status === 401) throw new Error("401");
+  if (!r.ok) await absenceFail(r, "Esportazione non riuscita");
+  saveBlob(await r.blob(), fileNameFrom(r, `Ferie e permessi ${from.slice(0, 7).replace("-", "")}-${to.slice(0, 7).replace("-", "")}.xlsx`));
 };

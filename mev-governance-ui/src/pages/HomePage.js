@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import CapgeminiLogo from "../components/CapgeminiLogo";
 import PageManual from "../components/help/PageManual";
 
 // Nomi femminili italiani comuni per determinare il genere dal nome
@@ -176,12 +177,26 @@ const PAGE_DEFS = [
     ),
   },
   {
+    id: "catalogoofferto",
+    label: "Voci di catalogo offerti",
+    description: "Prezzi offerti dopo l'aggiudicazione: carica il catalogo da Excel.",
+    accent: "#b45309",
+    accentDark: "#92400e",
+    roles: ["Admin"],
+    clientPage: null,
+    icon: (
+      <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/>
+      </svg>
+    ),
+  },
+  {
     id: "configuratore",
     label: "Configuratore Iniziative",
     description: "Strumento per costruire e analizzare offerte contrattuali con AI.",
     accent: "#0ea5e9",
     accentDark: "#0284c7",
-    roles: ["SuperAdmin","Developer"],
+    roles: ["SuperAdmin","Developer","Admin"],
     clientPage: null,
     icon: (
       <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
@@ -196,7 +211,7 @@ const PAGE_DEFS = [
     description: "Schede per attività, proposte AI, progetto di avvio e richiesta di modifica codice.",
     accent: "#10b981",
     accentDark: "#059669",
-    roles: ["SuperAdmin","Developer"],
+    roles: ["SuperAdmin","Developer","Admin"],
     clientPage: null,
     icon: (
       <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
@@ -398,7 +413,9 @@ export default function HomePage({
         <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: "wrap", marginBottom: "clamp(32px,5vw,56px)" }}>
 
           {/* Logo + titolo */}
-          <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 18, flexWrap: "wrap" }}>
+            <CapgeminiLogo variant="home" height={48} dark={isDark} />
+            <span aria-hidden="true" style={{ width: 1, alignSelf: "stretch", background: T.footerBorder, minHeight: 40 }} />
             <img src="/logo_poste.svg" alt="Poste Italiane" style={{ height: 44, width: "auto", filter: isDark ? "brightness(0) invert(1) opacity(0.9)" : "none" }} />
             <div>
               <div style={{ fontSize: 20, fontWeight: 800, letterSpacing: "-0.5px", color: T.titleColor, lineHeight: 1.2 }}>

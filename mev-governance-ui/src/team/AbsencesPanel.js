@@ -1,0 +1,203 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { getAbsences, setAbsenceDay, setAbsenceRange, addTeamHoliday, deleteTeamHoliday, downloadAbsencesExcel } from '../services/mevService';
+import { PRESETS, MAX_MONTHS, MONTHS_IT, summarize, addMonths, monthsBetween, normalizePeriod, periodDates, currentMonth, days, kindOf, textColorFor, todayIn, isoDay } from './absenceModel';
+import AbsenceImportDialog from './AbsenceImportDialog';
+import './absences.css';
+
+const ERASER = '__eraser__';
+const longDay = (month, day) => `${day} ${MONTHS_IT[month.month - 1].toLowerCase()} ${month.year}`;
+
+function PeriodPicker({ from, to, onChange }) {
+  const set = (side, part, value) => { const next = { from: { ...from }, to: { ...to } }; next[side][part] = Number(value); const fixed = normalizePeriod(next.from, next.to); onChange(fixed.from, fixed.to, fixed.note); };
+  const years = [...new Set([from.year - 2, from.year - 1, from.year, from.year + 1, from.year + 2, to.year, currentMonth().year - 1, currentMonth().year, currentMonth().year + 1])].sort();
+  const select = (side, value, label) => <span className="abs-pair"><select aria-label={`${label}: mese`} value={value.month} onChange={e => set(side, 'month', e.target.value)}>{MONTHS_IT.map((name, i) => <option key={name} value={i + 1}>{name}</option>)}</select>
+    <select aria-label={`${label}: anno`} value={value.year} onChange={e => set(side, 'year', e.target.value)}>{years.map(year => <option key={year} value={year}>{year}</option>)}</select></span>;
+  return <div className="abs-period"><span>Dal</span>{select('from', from, 'Inizio')}<span>al</span>{select('to', to, 'Fine')}</div>;
+}
+
+function RangeDialog({ data, members, onClose, onApply, busy }) {
+  const [memberId, setMemberId] = useState(members[0]?.memberId || '');
+  const first = `${data.from}`; const [from, setFrom] = useState(first); const [to, setTo] = useState(first);
+  const [kind, setKind] = useState('X'); const [overwrite, setOverwrite] = useState(false); const [result, setResult] = useState('');
+  const invalid = !memberId || !from || !to || to < from;
+  // «Sostituisci» non c'entra con il togliere: con la gomma non si manda
+  const submit = async () => { const outcome = await onApply({ memberId: Number(memberId), from, to, kind: kind === ERASER ? null : kind, overwrite: kind === ERASER ? false : overwrite }); if (outcome) setResult(outcome); };
+  return <div className="abs-modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className="abs-modal" role="dialog" aria-modal="true" aria-labelledby="abs-range-title">
+      <h3 id="abs-range-title">Inserisci un periodo</h3>
+      <p className="abs-muted">Per le ferie lunghe: scegli la risorsa, le date e il tipo. Sabato, domenica e festività vengono saltati da soli.</p>
+      <label>Risorsa<select value={memberId} onChange={e => setMemberId(e.target.value)}>{members.map(m => <option key={m.memberId} value={m.memberId}>{m.name}</option>)}</select></label>
+      <div className="abs-two"><label>Dal<input type="date" value={from} onChange={e => { setFrom(e.target.value); if (to < e.target.value) setTo(e.target.value); }} /></label><label>Al<input type="date" value={to} min={from} onChange={e => setTo(e.target.value)} /></label></div>
+      <label>Tipo<select value={kind} onChange={e => setKind(e.target.value)}>{data.kinds.map(k => <option key={k.code} value={k.code}>{k.label} ({k.code})</option>)}<option value={ERASER}>Togli le assenze del periodo</option></select></label>
+      {kind !== ERASER && <label className="abs-check"><input type="checkbox" checked={overwrite} onChange={e => setOverwrite(e.target.checked)} /> Sostituisci le assenze già presenti in questi giorni</label>}
+      {to < from && <p role="alert" className="abs-error">La data di fine è prima di quella di inizio.</p>}
+      {result && <p role="status" className="abs-ok">{result}</p>}
+      <div className="abs-actions"><button type="button" className="abs-btn" onClick={onClose}>Chiudi</button><button type="button" className="abs-btn abs-primary" disabled={invalid || busy} onClick={submit}>{busy ? 'Salvo…' : kind === ERASER ? 'Togli' : 'Inserisci'}</button></div>
+    </div>
+  </div>;
+}
+
+function HolidaysDialog({ data, onClose, onAdd, onDelete }) {
+  const [day, setDay] = useState(''); const [name, setName] = useState(''); const [error, setError] = useState('');
+  const national = useMemo(() => { const custom = new Set(data.customHolidays.map(h => h.day)); const list = []; data.months.forEach(m => m.days.forEach(d => { const iso = isoDay(m.year, m.month, d.day); if (d.holiday && !custom.has(iso)) list.push({ day: iso, name: d.holiday }); })); return list; }, [data]);
+  const add = async () => { setError(''); try { await onAdd(day, name); setDay(''); setName(''); } catch (e) { setError(e.message); } };
+  const italian = iso => { const [y, m, d] = iso.split('-'); return `${d}/${m}/${y}`; };
+  return <div className="abs-modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className="abs-modal" role="dialog" aria-modal="true" aria-labelledby="abs-hol-title">
+      <h3 id="abs-hol-title">Festività</h3>
+      <p className="abs-muted">Le festività nazionali sono già contate. Qui aggiungi quelle in più (il patrono della sede, un ponte, una chiusura): in quei giorni non si lavora e non si inseriscono assenze.</p>
+      <ul className="abs-holidays" aria-label="Festività aggiunte">{data.customHolidays.length === 0 && <li className="abs-muted">Nessuna festività aggiunta nel periodo.</li>}
+        {data.customHolidays.map(h => <li key={h.id}><span><b>{italian(h.day)}</b> · {h.name}</span>{data.canEdit && <button type="button" className="abs-link" aria-label={`Togli la festività ${h.name} del ${italian(h.day)}`} onClick={() => onDelete(h.id)}>Togli</button>}</li>)}</ul>
+      <details><summary>Festività nazionali del periodo ({national.length})</summary><ul className="abs-holidays abs-national">{national.map(h => <li key={h.day}><span><b>{italian(h.day)}</b> · {h.name}</span></li>)}</ul></details>
+      {data.canEdit && <div className="abs-two abs-add"><label>Data<input type="date" value={day} onChange={e => setDay(e.target.value)} /></label><label>Nome<input type="text" maxLength={80} value={name} onChange={e => setName(e.target.value)} placeholder="Es. Santi Pietro e Paolo" /></label></div>}
+      {error && <p role="alert" className="abs-error">{error}</p>}
+      <div className="abs-actions"><button type="button" className="abs-btn" onClick={onClose}>Chiudi</button>{data.canEdit && <button type="button" className="abs-btn abs-primary" disabled={!day || !name.trim()} onClick={add}>Aggiungi</button>}</div>
+    </div>
+  </div>;
+}
+
+const monthId = month => `abs-month-${month.year}-${month.month}`;
+const goToMonth = month => { const target = document.getElementById(monthId(month)); target?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }); target?.focus?.({ preventScroll: true }); };
+
+// Con piu' di un mese la pagina e' lunga: in cima c'e' il quadro dell'intero periodo (persone x mesi) e ogni mese porta alla sua griglia.
+function PeriodSummary({ months }) {
+  const people = useMemo(() => summarize(months), [months]);
+  const short = month => `${MONTHS_IT[month.month - 1].slice(0, 3)} ${String(month.year).slice(2)}`;
+  return <section className="abs-month abs-summary" aria-label="Riepilogo del periodo">
+    <h3>Riepilogo del periodo <span className="abs-muted">· {months.length} mesi: giorni di assenza per persona. Tocca un mese per andare alla sua griglia.</span></h3>
+    <div className="abs-scroll"><table className="abs-grid abs-sumtable">
+      <thead><tr><th scope="col" className="abs-name">Risorsa</th>
+        {months.map(m => <th key={`${m.year}-${m.month}`} scope="col" className="abs-sumhead"><button type="button" className="abs-monthlink" aria-label={`Vai a ${m.label}`} onClick={() => goToMonth(m)}>{short(m)}</button></th>)}
+        <th scope="col" className="abs-tot is-strong">Totale</th></tr></thead>
+      <tbody>
+        {people.length === 0 && <tr><td className="abs-empty" colSpan={months.length + 2}>Nessuna risorsa nel periodo.</td></tr>}
+        {people.map(person => <tr key={person.memberId}>
+          <th scope="row" className="abs-name" title={person.name}>{person.name}</th>
+          {months.map(m => { const value = person.perMonth[`${m.year}-${m.month}`]; return <td key={`${m.year}-${m.month}`} className={`abs-t${value ? ' has-days' : ''}`}>{value == null ? '' : days(value)}</td>; })}
+          <td className="abs-t is-strong">{days(person.assenze)}</td></tr>)}
+      </tbody>
+    </table></div>
+  </section>;
+}
+
+function MonthGrid({ month, data, canEdit, onCell, pending }) {
+  const today = todayIn(month);
+  const groups = useMemo(() => { const result = []; month.rows.forEach(row => { const label = row.ambito || 'Senza ambito'; const last = result[result.length - 1]; if (last && last.label === label) last.rows.push(row); else result.push({ label, rows: [row] }); }); return result; }, [month]);
+  return <section className="abs-month" id={monthId(month)} tabIndex={-1} aria-label={month.label}>
+    <h3>{month.label} <span className="abs-muted">· {month.workingDays} giorni lavorativi</span></h3>
+    <div className="abs-scroll"><table className="abs-grid">
+      <thead>
+        <tr><th rowSpan={2} className="abs-name">Risorsa</th>
+          {month.days.map(d => <th key={d.day} scope="col" className={`abs-d${d.holiday ? ' is-holiday' : d.weekend ? ' is-weekend' : ''}${today === d.day ? ' is-today' : ''}`} title={d.holiday || undefined}>{d.day}</th>)}
+          <th rowSpan={2} className="abs-tot" title="Giorni di ferie e permessi (mezze giornate = 0,5)">Ferie e perm.</th><th rowSpan={2} className="abs-tot" title="Recupero PIP e recupero ferie">Recuperi</th><th rowSpan={2} className="abs-tot" title="Santo Patrono">Patrono</th><th rowSpan={2} className="abs-tot is-strong" title="Ferie, recuperi e patrono insieme">Totale</th><th rowSpan={2} className="abs-tot is-strong" title="Giorni lavorativi meno le assenze">Disponibili</th></tr>
+        <tr>{month.days.map(d => <th key={d.day} scope="col" className={`abs-w${d.holiday ? ' is-holiday' : d.weekend ? ' is-weekend' : ''}`} aria-hidden="true">{d.weekday}</th>)}</tr>
+      </thead>
+      <tbody>
+        {month.rows.length === 0 && <tr><td className="abs-empty" colSpan={month.days.length + 6}>Nessuna risorsa attiva in questo mese.</td></tr>}
+        {groups.map(group => <React.Fragment key={group.label}>
+          <tr className="abs-group"><th colSpan={month.days.length + 6} scope="colgroup">{group.label}</th></tr>
+          {group.rows.map(row => <tr key={row.memberId}>
+            <th scope="row" className="abs-name" title={row.name}>{row.name}</th>
+            {month.days.map(d => {
+              const code = row.cells[d.day]; const kind = code ? kindOf(data.kinds, code) : null; const off = d.weekend || d.holiday; const key = `${row.memberId}|${month.year}-${month.month}-${d.day}`;
+              const style = kind ? { background: `#${kind.color}`, color: textColorFor(kind.color) } : undefined;
+              const label = `${row.name}, ${longDay(month, d.day)}${kind ? `: ${kind.label}` : d.holiday ? `: ${d.holiday}` : off ? ': non lavorativo' : ''}`;
+              const classes = `abs-c${off ? (d.holiday ? ' is-holiday' : ' is-weekend') : ''}${kind ? ' has-kind' : ''}${pending === key ? ' is-pending' : ''}`;
+              if (!canEdit || off) return <td key={d.day} className={classes} style={style} title={label}>{kind ? kind.code : d.holiday ? 'F' : ''}{kind || d.holiday ? <span className="abs-sr">{label}</span> : null}</td>;
+              return <td key={d.day} className={classes} style={style}><button type="button" aria-label={label} title={label} disabled={!!pending} onClick={() => onCell(row, month, d.day, code)}>{kind ? kind.code : ''}</button></td>;
+            })}
+            <td className="abs-t">{days(row.totals.ferie)}</td><td className="abs-t">{days(row.totals.recuperi)}</td><td className="abs-t">{days(row.totals.patrono)}</td><td className="abs-t is-strong">{days(row.totals.assenze)}</td><td className="abs-t is-strong">{days(row.totals.available, { dash: false })}</td>
+          </tr>)}
+        </React.Fragment>)}
+      </tbody>
+    </table></div>
+  </section>;
+}
+
+export default function AbsencesPanel({ ambienteId, members, onUnauthorized }) {
+  const preset = () => PRESETS[0].build(new Date());
+  const [period, setPeriod] = useState(preset); const [periodNote, setPeriodNote] = useState('');
+  const [data, setData] = useState(null); const [loading, setLoading] = useState(true); const [error, setError] = useState(''); const [message, setMessage] = useState('');
+  const [brush, setBrush] = useState('X'); const [pending, setPending] = useState(''); const [busy, setBusy] = useState('');
+  const [dialog, setDialog] = useState(null); const requestId = useRef(0);
+  const dates = useMemo(() => periodDates(period.from, period.to), [period]);
+
+  const load = useCallback(async (quiet = false) => {
+    const id = ++requestId.current; if (!quiet) setLoading(true);
+    try { const result = await getAbsences(dates.from, dates.to); if (id === requestId.current) { setData(result); setError(''); } }
+    catch (e) { if (e.message === '401') onUnauthorized?.(); else if (id === requestId.current) setError(e.message); }
+    finally { if (id === requestId.current) setLoading(false); }
+  }, [dates.from, dates.to, onUnauthorized]);
+  useEffect(() => { load(); }, [load, ambienteId]);
+
+  const change = (from, to, note = '') => { setPeriod({ from, to }); setPeriodNote(note); };
+  const shift = delta => { const span = monthsBetween(period.from, period.to); setPeriod({ from: addMonths(period.from, delta * span), to: addMonths(period.to, delta * span) }); setPeriodNote(''); };
+  const presetActive = id => { const built = PRESETS.find(p => p.id === id).build(new Date()); return built.from.year === period.from.year && built.from.month === period.from.month && built.to.year === period.to.year && built.to.month === period.to.month; };
+
+  const guard = async action => { setError(''); setMessage(''); try { return await action(); } catch (e) { if (e.message === '401') onUnauthorized?.(); else setError(e.message); return null; } };
+  const onCell = async (row, month, day, current) => {
+    const iso = isoDay(month.year, month.month, day); const target = brush === ERASER || current === brush ? null : brush;
+    setPending(`${row.memberId}|${month.year}-${month.month}-${day}`);
+    await guard(async () => { await setAbsenceDay(row.memberId, iso, target); await load(true); });
+    setPending('');
+  };
+  const applyRange = async ({ memberId, from, to, kind, overwrite }) => {
+    setBusy('range');
+    const result = await guard(() => setAbsenceRange(memberId, from, to, kind, overwrite));
+    setBusy('');
+    if (!result) return '';
+    await load(true);
+    const parts = kind ? [`${result.set} ${result.set === 1 ? 'giorno inserito' : 'giorni inseriti'}`] : [`${result.removed} ${result.removed === 1 ? 'giorno tolto' : 'giorni tolti'}`];
+    if (result.keptExisting) parts.push(`${result.keptExisting} già presenti lasciati come erano`);
+    if (result.skippedNonWorking) parts.push(`${result.skippedNonWorking} saltati (fine settimana o festività)`);
+    return `${parts.join(' · ')}.`;
+  };
+  const exportExcel = async () => { setBusy('excel'); await guard(async () => { await downloadAbsencesExcel(dates.from, dates.to); setMessage('Excel scaricato.'); }); setBusy(''); };
+  const exportPdf = async () => {
+    setBusy('pdf');
+    await guard(async () => { const { downloadAbsencesPdf } = await import('./absencePdf'); await downloadAbsencesPdf(data); setMessage('PDF scaricato.'); });
+    setBusy('');
+  };
+
+  const peopleForRange = useMemo(() => (members || []).map(m => ({ memberId: m.id, name: m.risorsa })).sort((a, b) => a.name.localeCompare(b.name, 'it')), [members]);
+  const canEdit = !!data?.canEdit;
+  const brushKind = brush === ERASER ? null : kindOf(data?.kinds, brush);
+
+  return <div className="abs">
+    <div className="abs-bar">
+      <div className="abs-presets" role="group" aria-label="Periodo">
+        {PRESETS.map(p => <button key={p.id} type="button" className={`abs-chip${presetActive(p.id) ? ' is-on' : ''}`} aria-pressed={presetActive(p.id)} onClick={() => change(...Object.values(p.build(new Date())))}>{p.label}</button>)}
+      </div>
+      <div className="abs-nav"><button type="button" className="abs-btn" aria-label="Periodo precedente" onClick={() => shift(-1)}>‹</button><PeriodPicker from={period.from} to={period.to} onChange={change} /><button type="button" className="abs-btn" aria-label="Periodo successivo" onClick={() => shift(1)}>›</button></div>
+      <div className="abs-tools">
+        {canEdit && <><button type="button" className="abs-btn" onClick={() => setDialog('range')} disabled={!peopleForRange.length}>＋ Inserisci un periodo</button>
+          <button type="button" className="abs-btn" onClick={() => setDialog('import')}>⬆ Importa dal file Ferie</button></>}
+        <button type="button" className="abs-btn" onClick={() => setDialog('holidays')}>Festività</button>
+        <button type="button" className="abs-btn abs-export" onClick={exportExcel} disabled={!!busy || !data}>{busy === 'excel' ? 'Preparo…' : '⬇ Excel'}</button>
+        <button type="button" className="abs-btn abs-export" onClick={exportPdf} disabled={!!busy || !data}>{busy === 'pdf' ? 'Preparo…' : '⬇ PDF'}</button>
+      </div>
+    </div>
+    {periodNote && <p role="status" className="abs-note">{periodNote}</p>}
+    {error && <p role="alert" className="abs-error">{error}</p>}
+    {message && <p role="status" className="abs-ok">{message}</p>}
+
+    {data && <div className="abs-legend" aria-label="Legenda e pennello">
+      <span className="abs-legend-title">{canEdit ? 'Cosa inserisco con un clic' : 'Legenda'}</span>
+      {data.kinds.map(k => canEdit
+        ? <button key={k.code} type="button" className={`abs-kind${brush === k.code ? ' is-on' : ''}`} aria-pressed={brush === k.code} onClick={() => setBrush(k.code)}><i style={{ background: `#${k.color}`, color: textColorFor(k.color) }}>{k.code}</i>{k.label}</button>
+        : <span key={k.code} className="abs-kind is-static"><i style={{ background: `#${k.color}`, color: textColorFor(k.color) }}>{k.code}</i>{k.label}</span>)}
+      {canEdit && <button type="button" className={`abs-kind${brush === ERASER ? ' is-on' : ''}`} aria-pressed={brush === ERASER} onClick={() => setBrush(ERASER)}><i className="abs-eraser">⌫</i>Gomma</button>}
+      <span className="abs-kind is-static"><i className="abs-holi">F</i>Festività</span><span className="abs-kind is-static"><i className="abs-wk" />Fine settimana</span>
+      {canEdit && <span className="abs-hint" role="note">{brushKind ? `Un clic su un giorno inserisce «${brushKind.label}»; un secondo clic sullo stesso tipo lo toglie.` : 'Un clic su un giorno toglie l’assenza.'} Mattina e pomeriggio contano mezza giornata.</span>}
+    </div>}
+
+    {loading && !data && <p className="abs-muted" role="status">Caricamento ferie e permessi…</p>}
+    {data && data.months.length > 1 && <PeriodSummary months={data.months} />}
+    {data && data.months.map(month => <MonthGrid key={`${month.year}-${month.month}`} month={month} data={data} canEdit={canEdit} onCell={onCell} pending={pending} />)}
+    {data && <p className="abs-muted abs-foot">I totali contano solo i giorni lavorativi: un’assenza scritta su un sabato, una domenica o una festività non toglie nulla. Periodo massimo {MAX_MONTHS} mesi.</p>}
+
+    {dialog === 'range' && data && <RangeDialog data={data} members={peopleForRange} busy={busy === 'range'} onClose={() => setDialog(null)} onApply={applyRange} />}
+    {dialog === 'holidays' && data && <HolidaysDialog data={data} onClose={() => setDialog(null)} onAdd={async (day, name) => { await addTeamHoliday(day, name); await load(true); }} onDelete={async id => { await guard(async () => { await deleteTeamHoliday(id); await load(true); }); }} />}
+    {dialog === 'import' && data && <AbsenceImportDialog members={members || []} onClose={() => setDialog(null)} onDone={async () => { await load(true); }} onUnauthorized={onUnauthorized} />}
+  </div>;
+}

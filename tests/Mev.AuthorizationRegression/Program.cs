@@ -20,6 +20,7 @@ var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<str
 using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite("Data Source=:memory:").Options, config);
 db.Database.OpenConnection(); db.Database.EnsureCreated();
 await WorkspaceRegression.Run(db, Check);
+await WorkspaceRegression.RunDelete(db, Check);
 await DevelopmentCollaborationRegression.Run(db, Check);
 await RationaleRegression.Run(db, Check);
 await InterventionProposalsRegression.Run(db, Check);
@@ -34,7 +35,10 @@ await ClientContractRoleRegression.Run(db, Check);
 await MevEndpointsRegression.Run(Check);
 await MevMandatoryRegression.Run(db, Check);
 await MevImportYearReleaseRegression.Run(db, Check);
+await OfferedCatalogRegression.Run(db, Check);
+await InitiativeDeleteRegression.Run(db, Check);
 await MevExportRegression.Run(db, Check);
+await AbsenceRegression.Run(db, Check);
 StartupSqlRegression.Run(Check);
 if (args.Contains("--workspace-only")) { Console.WriteLine($"Workspace checks passed: {checks}"); return; }
 var user = new AppUser { Username = "operator", Role = "Admin" };

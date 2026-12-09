@@ -1,0 +1,38 @@
+import { PRESETS, addMonths, monthsBetween, normalizePeriod, periodDates, days, kindOf, textColorFor, summarize, fileStem, todayIn, MAX_MONTHS, isoDay } from './absenceModel';
+
+const NOW = new Date(2026, 10, 18);                                  // 18 novembre 2026
+describe('periodo', () => {
+  test('i mesi si sommano oltre l’anno, avanti e indietro', () => {
+    expect(addMonths({ year: 2026, month: 11 }, 3)).toEqual({ year: 2027, month: 2 }); expect(addMonths({ year: 2026, month: 1 }, -1)).toEqual({ year: 2025, month: 12 }); expect(addMonths({ year: 2026, month: 12 }, 12)).toEqual({ year: 2027, month: 12 });
+  });
+  test('i mesi tra due date contano gli estremi', () => { expect(monthsBetween({ year: 2026, month: 1 }, { year: 2026, month: 1 })).toBe(1); expect(monthsBetween({ year: 2025, month: 11 }, { year: 2026, month: 2 })).toBe(4); });
+  test('le date del periodo vanno dal primo all’ultimo giorno, anche a febbraio e negli anni bisestili', () => {
+    expect(periodDates({ year: 2026, month: 2 }, { year: 2026, month: 2 })).toEqual({ from: '2026-02-01', to: '2026-02-28' }); expect(periodDates({ year: 2028, month: 2 }, { year: 2028, month: 2 }).to).toBe('2028-02-29'); expect(periodDates({ year: 2026, month: 1 }, { year: 2026, month: 12 })).toEqual({ from: '2026-01-01', to: '2026-12-31' });
+  });
+  test('i periodi rapidi partono dal mese giusto', () => {
+    const build = id => PRESETS.find(p => p.id === id).build(NOW);
+    expect(build('mese')).toEqual({ from: { year: 2026, month: 11 }, to: { year: 2026, month: 11 } }); expect(build('trimestre')).toEqual({ from: { year: 2026, month: 10 }, to: { year: 2026, month: 12 } });
+    expect(build('semestre')).toEqual({ from: { year: 2026, month: 7 }, to: { year: 2026, month: 12 } }); expect(build('anno')).toEqual({ from: { year: 2026, month: 1 }, to: { year: 2026, month: 12 } });
+    expect(build('trimestre')).toEqual({ from: { year: 2026, month: 10 }, to: { year: 2026, month: 12 } }); expect(PRESETS.find(p => p.id === 'trimestre').build(new Date(2026, 0, 5))).toEqual({ from: { year: 2026, month: 1 }, to: { year: 2026, month: 3 } });
+  });
+  test('un periodo sbagliato viene corretto e il motivo è detto', () => {
+    const back = normalizePeriod({ year: 2026, month: 5 }, { year: 2026, month: 2 }); expect(back.to).toEqual({ year: 2026, month: 5 }); expect(back.note).toContain('prima dell’inizio');
+    const long = normalizePeriod({ year: 2024, month: 1 }, { year: 2027, month: 1 }); expect(monthsBetween(long.from, long.to)).toBe(MAX_MONTHS); expect(long.note).toContain(String(MAX_MONTHS));
+    expect(normalizePeriod({ year: 2026, month: 1 }, { year: 2027, month: 12 }).note).toBe('');
+  });
+});
+describe('numeri e colori', () => {
+  test('zero è un trattino (o 0), i mezzi giorni hanno la virgola', () => { expect(days(0)).toBe('–'); expect(days(0, { dash: false })).toBe('0'); expect(days(1.5)).toBe('1,5'); expect(days(2)).toBe('2'); expect(days(undefined)).toBe('–'); expect(days('0.5')).toBe('0,5'); });
+  test('il testo è scuro sui colori chiari e chiaro sui colori scuri', () => { expect(textColorFor('FFE699')).toBe('#1f2937'); expect(textColorFor('92D050')).toBe('#1f2937'); expect(textColorFor('1F3864')).toBe('#ffffff'); expect(textColorFor(undefined)).toBe('#1f2937'); });
+  test('il tipo si trova per codice, e un codice sconosciuto non esiste', () => { const kinds = [{ code: 'X', label: 'Giorno intero' }]; expect(kindOf(kinds, 'X').label).toBe('Giorno intero'); expect(kindOf(kinds, 'Z')).toBeNull(); expect(kindOf(undefined, 'X')).toBeNull(); });
+  test('il nome del file dice il periodo', () => { expect(fileStem('2026-01-01', '2026-03-31')).toBe('Ferie e permessi 202601-202603'); });
+  test('«oggi» si evidenzia solo nel mese corrente', () => { expect(todayIn({ year: 2026, month: 11 }, NOW)).toBe(18); expect(todayIn({ year: 2026, month: 10 }, NOW)).toBeNull(); expect(todayIn({ year: 2025, month: 11 }, NOW)).toBeNull(); });
+  test('il giorno si scrive aaaa-mm-gg', () => { expect(isoDay(2026, 3, 5)).toBe('2026-03-05'); });
+});
+describe('riepilogo del periodo', () => {
+  const row = (memberId, name, ambito, ferie, recuperi = 0, patrono = 0) => ({ memberId, name, ambito, cells: {}, totals: { ferie, recuperi, patrono, assenze: ferie + recuperi + patrono, available: 10, workingDays: 20 } });
+  const months = [{ year: 2026, month: 1, rows: [row(1, 'Zeta', 'B', 2), row(2, 'Anna', 'A', 1.5, 1)] }, { year: 2026, month: 2, rows: [row(1, 'Zeta', 'B', 3, 0, 1)] }];
+  test('somma i mesi per persona senza ricalcolare i giorni', () => { const sum = summarize(months); const zeta = sum.find(p => p.memberId === 1); expect(zeta.assenze).toBe(6); expect(zeta.ferie).toBe(5); expect(zeta.patrono).toBe(1); expect(zeta.perMonth['2026-1']).toBe(2); expect(zeta.perMonth['2026-2']).toBe(4); });
+  test('ordina per ambito poi per nome, e chi non ha ambito va in fondo', () => { const sum = summarize([{ year: 2026, month: 1, rows: [row(3, 'Mario', null, 1), row(1, 'Zeta', 'B', 1), row(2, 'Anna', 'A', 1)] }]); expect(sum.map(p => p.name)).toEqual(['Anna', 'Zeta', 'Mario']); });
+  test('una persona presente in un solo mese ha il totale di quel mese; dati mancanti non rompono', () => { expect(summarize(months).find(p => p.memberId === 2).assenze).toBe(2.5); expect(summarize(undefined)).toEqual([]); expect(summarize([{ year: 2026, month: 1 }])).toEqual([]); });
+});

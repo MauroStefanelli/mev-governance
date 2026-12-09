@@ -16,6 +16,9 @@ import {
 import { CONTRACT_SUMMARIES } from '../configuratore/contractSummaries';
 
 import { euro } from '../utils';
+import OfferedCatalogPanel from '../components/contracts/OfferedCatalogPanel';
+import HelpHint from "../configuratore/HelpHint";
+import { HELP } from "../configuratore/helpTopics";
 
 // ── Stili allineati a ConfiguratorePage ───────────────────────────────────
 const S = {
@@ -183,8 +186,12 @@ function LotDataModal({ modal, onClose, onSaveTowImpact }) {
                   {(modal.data || []).map((v, i) => {
                     const pr = v.prezzi || {};
                     const prices = { Realizzazione: pr.REALIZZAZIONE || pr.Realizzazione || pr.realizzazione || {}, Modifica: pr.MODIFICA || pr.Modifica || pr.modifica || {} };
+                    const offeredEntry = (modal.offered || []).find(o => String(o.id) === String(v.id));
+                    const texts = offeredEntry?.descrizioni;
+                    const driverText = offeredEntry?.descrizione;
                     return (
-                      <tr key={i} style={{ background: i % 2 === 1 ? '#f7f9fb' : '#fff' }}>
+                      <React.Fragment key={i}>
+                      <tr style={{ background: i % 2 === 1 ? '#f7f9fb' : '#fff' }}>
                         <td style={{ padding: '12px 14px', borderBottom: '1px solid #eef2f5', fontWeight: 700, whiteSpace: 'nowrap' }}>{v.id}</td>
                         <td style={{ padding: '12px 14px', borderBottom: '1px solid #eef2f5', color: '#475569' }}>{v.ambito}</td>
                         <td style={{ padding: '12px 14px', borderBottom: '1px solid #eef2f5' }}>{v.nome}</td>
@@ -193,6 +200,12 @@ function LotDataModal({ modal, onClose, onSaveTowImpact }) {
                           return <td key={`${type}-${f}`} style={{ padding: '12px 14px', borderBottom: '1px solid #eef2f5', textAlign: 'right', whiteSpace: 'nowrap' }}>{value != null ? euro.format(value) : '–'}</td>;
                         }))}
                       </tr>
+                      {(texts || driverText) && <tr style={{ background: i % 2 === 1 ? '#f7f9fb' : '#fff' }}><td colSpan={9} style={{ padding: '0 14px 12px', borderBottom: '1px solid #eef2f5', fontSize: 12, color: '#475569' }}>
+                        <details><summary style={{ cursor: 'pointer' }}>Descrizione per complessità (dal catalogo offerto)</summary>
+                          {driverText && <p style={{ margin: '6px 0' }}><strong>Driver:</strong> {driverText}</p>}
+                          {['Semplice', 'Medio', 'Complesso'].filter(f => texts?.[f]).map(f => <p key={f} style={{ margin: '6px 0' }}><strong>{f}:</strong> {texts[f]}</p>)}
+                        </details></td></tr>}
+                      </React.Fragment>
                     );
                   })}
                 </tbody>
@@ -879,7 +892,7 @@ export default function ContractArchivePage({ ambienti = [], allUsers = [] }) {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 16, marginBottom: 24 }}>
         <div>
           <p style={S.eyebrow}>Archivio contrattuale</p>
-          <h1 style={{ margin: '6px 0 0', fontSize: 'clamp(22px,3vw,30px)', letterSpacing: '-0.7px', fontWeight: 750 }}>Contratti e accessi</h1>
+          <h1 style={{ margin: '6px 0 0', fontSize: 'clamp(22px,3vw,30px)', letterSpacing: '-0.7px', fontWeight: 750, display: 'flex', alignItems: 'center', gap: 8 }}>Contratti e accessi<HelpHint topic={HELP.archivio} label="Contratti e accessi" /></h1>
           <p style={{ margin: '4px 0 0', color: '#52657d', fontSize: 13 }}>
             Ogni contratto, i suoi lotti e le persone che possono accedervi. Tutto in un unico spazio.
           </p>
@@ -1046,7 +1059,7 @@ export default function ContractArchivePage({ ambienti = [], allUsers = [] }) {
                     </div>
 
                     <nav className="ca-section-nav" aria-label="Sezioni del contratto">
-                      { [['lots', 'Lotti e prezzi'], ['documents', 'Documenti'], ['links', 'Collegamenti MEV'], ['users', 'Contratti e Accessi']].map(([id, label]) => <button key={id} aria-current={section === id ? 'page' : undefined} className={section === id ? 'is-active' : ''} onClick={() => setSection(id)}>{label}</button>) }
+                      { [['lots', 'Lotti e prezzi'], ['documents', 'Documenti'], ['offered', 'Voci di catalogo offerti'], ['links', 'Collegamenti MEV'], ['users', 'Contratti e Accessi']].map(([id, label]) => <button key={id} aria-current={section === id ? 'page' : undefined} className={section === id ? 'is-active' : ''} onClick={() => setSection(id)}>{label}</button>) }
                     </nav>
                     {section === 'users' && (() => {
                       const linked = ambienti.filter(a => visible.some(l => l.codiceContratto === a.codiceContratto));
@@ -1122,7 +1135,7 @@ export default function ContractArchivePage({ ambienti = [], allUsers = [] }) {
                                   if (cat.length > 0) {
                                     return (
                                       <button
-                                        onClick={() => setModal({ type: 'catalog', title: `Lotto ${l.lotId} – ${l.name || ''} – Catalogo`, data: cat })}
+                                        onClick={() => setModal({ type: 'catalog', title: `Lotto ${l.lotId} – ${l.name || ''} – Catalogo`, data: cat, offered: l.offeredCatalog || [] })}
                                         style={{ minHeight: 36, fontSize: 12, color: '#166534', background: '#e8f6ef', padding: '6px 10px', borderRadius: 5, border: '1px solid #bbf7d0', cursor: 'pointer', fontWeight: 700 }}>
                                         {cat.length} voci catalogo
                                       </button>
@@ -1237,6 +1250,7 @@ export default function ContractArchivePage({ ambienti = [], allUsers = [] }) {
                     })}
 
                     {/* Pannello associazione Codice MEV */}
+                    {section === 'offered' && visible.map(l => <OfferedCatalogPanel key={'offered-' + l.lotId} contractId={c.contractId} lotId={l.lotId} />)}
                     {section === 'links' && (
                       <div style={{ border: '1px solid #cbdcf3', background: '#f5f9ff', borderRadius: 14, padding: 16, display: 'grid', gap: 16, minWidth: 0 }}>
                         <p style={{ margin: '0 0 6px', fontSize: 12, fontWeight: 700, color: '#29415e' }}>

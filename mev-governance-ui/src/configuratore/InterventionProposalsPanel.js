@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { proposeInterventions } from '../services/mevService';
 import { validComplexities } from './configuratoreCore';
+import { criteriaOf } from './catalogCriteria';
 import { fmtItIT } from '../utils';
 import { STATUS, TYPES, MAX_QTY, MAX_PROPOSED, proposalsFromAi, confirm, discard, restore, withText, withMapping, addMapping, removeMapping, canConfirm, counts } from './proposedInterventions';
 
@@ -8,13 +9,14 @@ const entryOf = (catalog, id) => (catalog || []).find(entry => Number(entry.id) 
 
 // Only numbers the catalogue really has: the server refuses a body it cannot read, and a price that is not a number is not a price.
 const catalogForServer = catalog => (catalog || []).filter(entry => Number.isFinite(Number(entry.id)) && String(entry.nome || '').trim()).map(entry => ({
-  id: Number(entry.id), nome: String(entry.nome), ambito: String(entry.ambito || ''), descrizione: String(entry.descrizione || '').slice(0, 300),
+  id: Number(entry.id), nome: String(entry.nome), ambito: String(entry.ambito || ''), descrizione: String(entry.descrizione || '').slice(0, 700),
+  criteri: criteriaOf(entry) || undefined,
   prezzi: Object.fromEntries(Object.entries(entry.prezzi || {}).map(([type, byComplexity]) => [type, Object.fromEntries(Object.entries(byComplexity || {}).filter(([, price]) => Number(price) > 0).map(([complexity, price]) => [complexity, Number(price)]))])),
 }));
 
 // The interventions of an initiative that has no Offer Table (or that needs more than the table has): the AI proposes them from the confirmed rationale and the chosen applications, each tied to rows of the
 // catalogue of Poste; the team reads, changes and confirms one by one. Only the confirmed ones become interventions of the solution. Nothing here is applied without a person.
-export default function InterventionProposalsPanel({ initiative, lot, catalog = [], applications = [], knowledge = [], proposed = [], importedTitles = [], onChange, canEdit = true }) {
+export default function InterventionProposalsPanel({ initiative, lot, catalog = [], applications = [], knowledge = [], proposed = [], importedTitles = [], onChange, canEdit = true, offerNote = '' }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -26,6 +28,8 @@ export default function InterventionProposalsPanel({ initiative, lot, catalog = 
   const confirmedKnowledge = useMemo(() => (knowledge || []).filter(entry => entry.status === 'confermata'), [knowledge]);
   const number = counts(proposed);
   const open = proposed.filter(item => item.status === STATUS.PROPOSED);
+  const confirmedList = proposed.filter(item => item.status === STATUS.CONFIRMED);
+  const [showConfirmed, setShowConfirmed] = useState(true);
   const discarded = proposed.filter(item => item.status === STATUS.DISCARDED);
   const lacksRationale = confirmedKnowledge.length === 0;
   const lacksCatalog = !catalog.length;
@@ -64,6 +68,7 @@ export default function InterventionProposalsPanel({ initiative, lot, catalog = 
     </div>}
     {canEdit && lacksRationale && <p className="sol-hint" role="status">Per proporre gli interventi serve almeno una voce <b>confermata</b> in «Razionali e vincoli con l’AI»: senza, l’AI non ha da cosa partire.</p>}
     {canEdit && !lacksRationale && lacksCatalog && <p className="sol-hint" role="status">Il catalogo interventi del lotto non è disponibile: scegli il contratto e il lotto nel passo «Offerta», poi riprova.</p>}
+    {offerNote && <p className="sol-offer-note" role="status">{offerNote}</p>}
     {full && <p className="sol-hint" role="status">Hai raggiunto il limite di {MAX_PROPOSED} interventi proposti: conferma o scarta quelli che hai.</p>}
     {error && <p className="sol-error" role="alert">{error}</p>}
     {notice && <p className="sol-notice" role="status">{notice}</p>}
@@ -101,6 +106,11 @@ export default function InterventionProposalsPanel({ initiative, lot, catalog = 
           {cannot && <small>{item.mappings.length ? 'Serve un titolo.' : 'Serve almeno una voce di catalogo.'}</small>}</div>}
       </article>; })}
 
+    {confirmedList.length > 0 && <div className="sol-prop-confirmed" aria-label="Interventi confermati">
+      <button type="button" aria-expanded={showConfirmed} onClick={() => setShowConfirmed(value => !value)}>{showConfirmed ? 'Nascondi i confermati' : 'Mostra i confermati'} ({confirmedList.length})</button>
+      {showConfirmed && <ul>{confirmedList.map(item => <li key={item.id}><span className="sol-id">{item.id}</span> <b>{item.title}</b>
+        <small> · {item.mappings.length} {item.mappings.length === 1 ? 'voce' : 'voci'} di catalogo, già nell’offerta</small>
+        {canEdit && <button type="button" onClick={() => update(item.id, restore)}>Rimetti in revisione</button>}</li>)}</ul>}</div>}
     {discarded.length > 0 && <div className="sol-prop-discarded"><button type="button" aria-expanded={showDiscarded} onClick={() => setShowDiscarded(value => !value)}>{showDiscarded ? 'Nascondi gli scartati' : 'Mostra gli scartati'} ({discarded.length})</button>
       {showDiscarded && <ul>{discarded.map(item => <li key={item.id}><span className="sol-id">{item.id}</span> {item.title} {canEdit && <button type="button" onClick={() => update(item.id, restore)}>Ripristina</button>}</li>)}</ul>}</div>}
   </section>;

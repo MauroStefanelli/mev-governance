@@ -1,7 +1,10 @@
 import { useEffect, useState, useCallback } from "react";
 import { fmtItIT } from '../utils';
 import * as XLSX from "xlsx";
+import AbsencesPanel from "../team/AbsencesPanel";
 import { getTeam, createTeamMember, updateTeamMember, deleteTeamMember, importTeam } from "../services/mevService";
+import HelpHint from "../configuratore/HelpHint";
+import { HELP } from "../configuratore/helpTopics";
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 const fmtEuro = (v) => {
@@ -274,6 +277,7 @@ export default function TeamPage({ onUnauthorized, ambienteId }) {
   const [importing, setImporting]     = useState(false);
   const [importResult, setImportResult] = useState(null);
   const [showDestaffati, setShowDestaffati] = useState(false);
+  const [tab, setTab] = useState("anagrafica");
   const [giorniAnno, setGiorniAnnoState] = useState(() => {
     const saved = localStorage.getItem("team_giorniAnno");
     return saved ? Number(saved) : 232;
@@ -368,11 +372,20 @@ export default function TeamPage({ onUnauthorized, ambienteId }) {
 
       {/* ── Page header ── */}
       <div style={{ marginBottom: "24px" }}>
-        <h1 style={{ margin: 0, fontSize: "26px", fontWeight: 800, color: "#0f172a", letterSpacing: "-0.5px" }}>Gestione Team</h1>
+        <h1 style={{ margin: 0, fontSize: "26px", fontWeight: 800, color: "#0f172a", letterSpacing: "-0.5px", display: "flex", alignItems: "center", gap: 8 }}>Gestione Team<HelpHint topic={HELP.team} label="Gestione Team" /></h1>
         <p style={{ margin: "4px 0 0", fontSize: "14px", color: "#94a3b8" }}>
           {rows.length} risorse totali · {attivi.length} attive · {destaffati.length} destaffate
         </p>
       </div>
+
+      <div className="abs-tabs" role="tablist" aria-label="Sezioni del Team">
+        <button type="button" role="tab" id="team-tab-anagrafica" aria-selected={tab === "anagrafica"} aria-controls="team-panel-anagrafica" className="abs-tab" onClick={() => setTab("anagrafica")}>Risorse</button>
+        <button type="button" role="tab" id="team-tab-ferie" aria-selected={tab === "ferie"} aria-controls="team-panel-ferie" className="abs-tab" onClick={() => setTab("ferie")}>Ferie e permessi</button>
+      </div>
+      {tab === "ferie" && <div role="tabpanel" id="team-panel-ferie" aria-labelledby="team-tab-ferie">
+        <AbsencesPanel ambienteId={ambienteId} members={rows.filter(isAttiva)} onUnauthorized={onUnauthorized} />
+      </div>}
+      <div role="tabpanel" id="team-panel-anagrafica" aria-labelledby="team-tab-anagrafica" hidden={tab !== "anagrafica"}>
 
       {/* ── KPI ── */}
       <div style={{ display: "flex", gap: "16px", marginBottom: "28px", flexWrap: "wrap" }}>
@@ -449,6 +462,8 @@ export default function TeamPage({ onUnauthorized, ambienteId }) {
       )}
 
       {/* ── Modale ── */}
+      </div>
+
       {modal && <MemberModal initial={modal.mode === "edit" ? modal.row : null} onClose={() => setModal(null)} onSave={handleSave} onDelete={modal.mode === "edit" ? (r) => { setModal(null); setConfirmDelete(r); } : null} />}
 
       {/* ── Conferma eliminazione ── */}

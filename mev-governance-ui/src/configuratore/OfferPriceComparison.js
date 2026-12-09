@@ -2,9 +2,13 @@ import "./offerPriceComparison.css";
 import React, { useState } from 'react';
 import { reconcileCatalog, resolveCatalogEntry } from './catalogReconciliation';
 import { detailReviewInput, detailReviewSignature } from './offerDetailReview';
+import ReviewLauncher from './ReviewLauncher';
+import { reviewStatus } from './reviewPlan';
+import { entriesForIntervention } from './rationaleKnowledge';
+import RowReviewList from './RowReviewList';
 import { euro } from '../utils';
 const money = value => value == null ? 'Non disponibile' : euro.format(value);
-export default function CatalogReconciliation({ items, catalog, contractName, lot, lotDescription, builtin, onApply, onAssign, recovery, contractId, interventions = [], reviews = {}, reviewBusy, reviewProgress, onReview }) {
+export default function CatalogReconciliation({ items, catalog, contractName, lot, lotDescription, builtin, onAssign, recovery, contractId, interventions = [], reviews = {}, reviewBusy, onReview, onRestartReview, rationale = [], onAddRationale, onShareRationale, onReviewIntervention, canEditRationale = true }) {
   const [choices, setChoices] = useState({});
   const [view, setView] = useState('interventions');
   const [showEconomics, setShowEconomics] = useState(false);
@@ -21,12 +25,12 @@ export default function CatalogReconciliation({ items, catalog, contractName, lo
   if (!result.lines.length) return null;
   return <section className="offer-price-comparison" aria-label="Confronto prezzi Excel e catalogo" style={{ background: '#fff', padding: 16, border: '1px solid #cbd5e1', borderRadius: 8, margin: '16px 0' }}>
     <header className="offer-comparison-heading"><div><span className="offer-comparison-eyebrow">Validazione tecnica ed economica</span><h2>Confronto Excel e Voci Catalogo</h2><p>{contractName || 'Contratto non selezionato'} · Lotto {lot}{builtin ? ' · Catalogo predefinito: verificare il contratto di sistema' : ''}</p></div><span className="offer-comparison-count">{result.lines.length} righe importate</span></header>
-    <div className="offer-comparison-totals"><div><span>Totale originale Excel</span><strong>{money(result.originalTotal)}</strong></div><div><span>Totale base d’asta catalogo · quantità correnti</span><strong>{money(result.catalogTotal)}</strong></div><p>Leggi prima la verifica AI di ciascuna attività, poi confronta gli importi e scegli se applicare il prezzo contrattuale.</p></div>
+    <div className="offer-comparison-totals"><div><span>Totale originale Excel</span><strong>{money(result.originalTotal)}</strong></div><div><span>{catalog.some(entry => entry.priceBasis === 'offerto') ? 'Totale prezzi offerti catalogo' : 'Totale base d’asta catalogo'} · quantità correnti</span><strong>{money(result.catalogTotal)}</strong></div><p>Leggi prima la verifica AI di ciascuna attività, poi confronta gli importi e scegli se applicare il prezzo contrattuale.</p></div>
     {!!result.missing && <p role="alert">{result.missing} righe senza prezzo di catalogo valido: il confronto complessivo non è disponibile. Le righe sono conservate.</p>}
     {recovery && <div className="offer-recovery-source" role="status"><strong>{recovery.recoveredPrices} prezzi di base d’asta recuperati dalla documentazione di gara collegata</strong><dl><div><dt>Contratto</dt><dd>{contractName || 'Nome contratto non disponibile'}</dd></div><div><dt>Lotto</dt><dd>{lot}</dd></div><div><dt>Descrizione</dt><dd>{lotDescription || 'Descrizione del lotto non disponibile'}</dd></div></dl><p>I prezzi già presenti nel contratto sono conservati.</p></div>}
-    <details className="offer-comparison-help"><summary>Come leggere il confronto</summary><p>Il riferimento della stima è la base d’asta delle Voci Catalogo del contratto selezionato. I prezzi offerti della gara sono separati. I prezzi originali restano conservati. Il confronto riguarda il dettaglio a catalogo (TOW .5), non le altre TOW. Applica un prezzo solo dopo aver verificato il contratto.</p></details>
+    <details className="offer-comparison-help"><summary>Come leggere il confronto</summary><p>Il riferimento della stima sono i prezzi delle Voci Catalogo del contratto selezionato: i prezzi offerti, se il catalogo offerto è stato caricato nell’Archivio, altrimenti la base d’asta. I prezzi originali dell’Excel restano conservati. Il confronto riguarda il dettaglio a catalogo (TOW .5), non le altre TOW. Clicca una riga per aprirne il dettaglio.</p></details>
     {onAssign && !builtin && <details><summary>Associare i codici Excel alle Voci Catalogo del contratto</summary>
-      <div className="offer-association-help"><strong>Quando serve?</strong><p>Il codice Excel identifica una voce nel file importato; il contratto può usare un identificativo diverso per la stessa attività. Questa operazione collega le righe Excel alla voce corretta del contratto.</p><ol><li>Leggi nome, ambito e attività riportati nel file, qui sotto.</li><li>Controlla l’associazione attuale. Se è già corretta, non devi fare nulla.</li><li>Se manca o è sbagliata, scegli la voce contrattuale e controllane descrizione e criteri prima di confermare.</li><li>Per aggiornare anche il prezzo, mostra i dettagli e gli importi e premi «Usa catalogo» sulla singola riga.</li></ol><p>L’associazione si applica a <strong>tutte le righe di questa offerta con lo stesso ID Excel</strong>. Non cambia descrizioni, quantità, tipo, complessità o prezzi. La verifica AI potrebbe dover essere aggiornata. Salva la valutazione o una revisione per conservare il collegamento.</p></div>
+      <div className="offer-association-help"><strong>Quando serve?</strong><p>Il codice Excel identifica una voce nel file importato; il contratto può usare un identificativo diverso per la stessa attività. Questa operazione collega le righe Excel alla voce corretta del contratto.</p><ol><li>Leggi nome, ambito e attività riportati nel file, qui sotto.</li><li>Controlla l’associazione attuale. Se è già corretta, non devi fare nulla.</li><li>Se manca o è sbagliata, scegli la voce contrattuale e controllane descrizione e criteri prima di confermare.</li><li>L’associazione non cambia i prezzi: il prezzo di una riga resta quello dell’Excel (o quello offerto, con «Riallinea ai prezzi offerti»). Aprendo una riga e premendo «Mostra dettagli e importi» vedi i due prezzi a confronto.</li></ol><p>L’associazione si applica a <strong>tutte le righe di questa offerta con lo stesso ID Excel</strong>. Non cambia descrizioni, quantità, tipo, complessità o prezzi. La verifica AI potrebbe dover essere aggiornata. Salva la valutazione o una revisione per conservare il collegamento.</p></div>
       {originalCodes.map(code => {
         const lines = result.lines.filter(line => String(line.original?.catalogId) === String(code));
         const names = [...new Set(lines.map(line => line.item.detail?.name).filter(Boolean))];
@@ -55,7 +59,11 @@ export default function CatalogReconciliation({ items, catalog, contractName, lo
         </div></section>;
       })}
     </details>}
-    {onReview && <div className="offer-review-toolbar"><button type="button" disabled={reviewBusy} onClick={onReview}>{reviewBusy ? 'Verifica AI in corso…' : 'Verifica / aggiorna coerenza AI delle righe'}</button><span role="status">{reviewProgress}</span><p>Giudizio AI sulla coerenza attività/catalogo, da confermare dall’analista. Non modifica interventi, complessità o prezzi.</p></div>}
+    {onReview && (() => {
+      // Lo stato della verifica si calcola dai giudizi delle righe d'offerta (le stesse che l'AI giudica): e' la fonte della scheda, della percentuale e del pulsante.
+      const inputs = items.filter(item => item.imported).map((item, index) => detailReviewInput(item, catalog, interventions, contractId, lot, index, entriesForIntervention(rationale, item.interventionId)));
+      return <ReviewLauncher status={reviewStatus(inputs, reviews, detailReviewSignature)} busy={reviewBusy} onStart={options => onReview(options)} onRestart={() => (onRestartReview || onReview)({ force: true })} />;
+    })()}
     <div className="offer-view-toolbar">
       <div className="offer-view-switch" role="group" aria-label="Raggruppa confronto">
         <button type="button" aria-pressed={view === 'interventions'} onClick={() => setView('interventions')}>Interventi</button>
@@ -69,23 +77,8 @@ export default function CatalogReconciliation({ items, catalog, contractName, lo
     <details className="offer-group-directory" key={view}><summary>{view === 'interventions' ? 'Interventi' : 'Voci catalogo'} <span>{groups.size} gruppi · seleziona per esplorare le attività</span></summary>
     {[...groups.entries()].map(([id, group]) => <details className="offer-activity-group" key={id}>
       <summary><strong>{group.title}</strong><span>{group.lines.length} attività associate</span></summary>
-    <div className="offer-price-scroll" role="region" aria-label={`Dettaglio confronto ${group.title}`} tabIndex={0}><table className={`offer-price-table${showEconomics ? '' : ' offer-price-table-compact'}`}>
-      <colgroup>{[300, 180, 460, ...(showEconomics ? [140, 75, 120, 125, 130, 125] : []), 130].map((width,i) => <col key={i} style={{ width }} />)}</colgroup>
-      <thead><tr>{['Intervento / attività', 'Voce catalogo', 'Verifica AI attività / catalogo', ...(showEconomics ? ['Tipo / complessità', 'Quantità', 'Prezzo Excel', 'Prezzo catalogo', 'Differenza unitaria', 'Prezzo in uso'] : []), 'Azione'].map((h, i) => <th key={h} scope="col" className={i === 2 ? 'offer-ai-heading' : undefined}>{h}</th>)}</tr></thead>
-      <tbody>{group.lines.map(({ item, price, original, difference, index }) => {
-        const input = detailReviewInput(item, catalog, interventions, contractId, lot, index);
-        const review = reviews[input.rowId];
-        const stale = review && review.signature !== detailReviewSignature(input);
-        const labels = { coerente: 'Coerente secondo AI', da_verificare: 'Da verificare', non_coerente: 'Possibile incoerenza', error: 'Verifica non disponibile' };
-        return <tr key={item.key ?? index} style={{ borderTop: '1px solid #e2e8f0' }}>
-        <td style={{ padding: 8, minWidth: 230 }}><strong>{item.interventionId}</strong><div>{item.detail?.componentApplication}</div><div>{item.detail?.detailDescription || item.reason}</div></td>
-        <td className="offer-price-code"><strong>{resolveCatalogEntry(item, catalog)?.nome || item.detail?.name || item.id}</strong><div className="offer-row-identity"><span>ID Excel {original?.catalogId ?? item.id}</span><span>ID Intervento {item.interventionId || 'Non indicato'}</span></div></td>
-        <td className="offer-ai-review"><div className="offer-ai-card">{review ? <><strong className={`offer-ai-status ${stale ? 'stale' : review.status}`}>{stale ? 'Da aggiornare: dati modificati dopo la verifica' : labels[review.status]}</strong><div className="offer-ai-reason">{review.reason}</div>{review.suggestion && <div className="offer-ai-suggestion"><b>Indicazione per l’analista</b><p>{review.suggestion}</p></div>}{review.evidence && <details><summary>Evidenze utilizzate</summary><p>{review.evidence}</p></details>}{review.model && <small>{review.model} · {new Date(review.reviewedAt).toLocaleString('it-IT')}</small>}</> : <div className="offer-ai-empty"><strong>{reviewBusy ? 'Analisi in corso' : 'Verifica da eseguire'}</strong><p>{reviewBusy ? 'L’esito di questa attività apparirà qui.' : 'Avvia la verifica AI per confrontare attività, voce e complessità.'}</p></div>}</div></td>
-        {showEconomics && <><td><span className="offer-type">{item.type}</span><div className="offer-complexity">{item.complexity}</div></td><td className="offer-price-number">{item.qty}</td>
-        <td className="offer-price-number">{money(original?.unit)}</td><td className="offer-price-number">{money(price)}</td><td className="offer-price-number">{money(difference)}</td><td className="offer-price-number">{money(item.unit)}</td>
-        </>}
-        <td><button type="button" disabled={price == null || builtin} onClick={() => onApply(item.key, price)} aria-label={`Applica prezzo catalogo riga ${index + 1}`}>Usa catalogo</button></td>
-      </tr>; })}</tbody>
-    </table></div></details>)}</details>
+    <RowReviewList lines={group.lines} catalog={catalog} interventions={interventions} contractId={contractId} lot={lot} reviews={reviews} reviewBusy={reviewBusy} rationale={rationale}
+      showEconomics={showEconomics} builtin={builtin} onAddRationale={onAddRationale} onShareRationale={onShareRationale} onReviewIntervention={onReviewIntervention} canEditRationale={canEditRationale} groupTitle={group.title} />
+    </details>)}</details>
   </section>;
 }

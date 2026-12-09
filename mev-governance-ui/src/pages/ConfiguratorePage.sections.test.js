@@ -136,7 +136,13 @@ describe('Dati iniziativa: import button and PM Poste', () => {
     expect(dataRow).toContainElement(button);
     expect(button).toHaveClass('init-import');
     expect(button.compareDocumentPosition(sectionButtons()[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeFalsy();
-    expect(document.querySelectorAll('input[type="file"][accept=".xlsx"]')).toHaveLength(1);
+    // due modi di importare, accanto: la Tabella di Offerta (come prima) e l'Estimatore Catalogo
+    expect(document.querySelectorAll('input[type="file"][accept=".xlsx"]')).toHaveLength(2);
+    const estimator = screen.getByText('Importa da Estimatore Catalogo').closest('label');
+    expect(dataRow).toContainElement(estimator);
+    expect(estimator).toHaveClass('init-import');
+    expect(button.nextElementSibling).toBe(estimator);
+    expect(screen.getByLabelText('Importa da Estimatore Catalogo')).toHaveAttribute('accept', '.xlsx');
   });
 
   test('the import button is still usable when the card is reopened, and the file input accepts only xlsx', async () => {
@@ -479,6 +485,51 @@ describe('saving twice in a row never conflicts with yourself', () => {
     await waitFor(() => expect(posts).toHaveLength(2));
     expect(toastText()).not.toContain('Salvataggio non riuscito'); expect(posts.map(post => post.expectedVersion)).toEqual([1, 2]);
   });
+  test('Save and Close shows a progress window right away, keeps the page open and closes it only when the save succeeded', async () => {
+    await openInitiative();
+    // Il server e' lento: la finestra deve restare visibile finche' non risponde.
+    let answer; service.upsertConfiguratoreRecord.mockImplementation(body => new Promise(resolve => { answer = () => resolve({ ...body, payload: JSON.stringify(body.payload) }); }));
+    fireEvent.click(screen.getByRole('button', { name: 'Salva e Chiudi' }));
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Salvataggio dell’iniziativa in corso');
+    expect(screen.getByRole('button', { name: /Salvataggio…/ })).toBeDisabled();
+    await waitFor(() => expect(answer).toBeDefined());
+    expect(screen.getByRole('dialog')).toHaveTextContent('Salvo l’offerta');
+    expect(screen.getByText('Controllo lo storico condiviso').closest('li')).toHaveClass('is-done');
+    answer();
+    await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent('Salvataggio completato'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), { timeout: 3000 });
+    expect(screen.getByRole('button', { name: 'Salva e Chiudi' })).toBeEnabled();
+  });
+  test('Save and Close that fails leaves a window with the reason and does not close the initiative', async () => {
+    await openInitiative();
+    revisions.push({ id: 9, version: 2, author: 'MFABBRI', createdAt: '2026-11-17T09:30:00Z', reason: 'Altro', payload: JSON.stringify({ title: 'T', system: '', decisions: [], estimate: {} }) });
+    fireEvent.click(screen.getByRole('button', { name: 'Salva e Chiudi' }));
+    const failed = await screen.findByRole('alertdialog');
+    expect(failed).toHaveTextContent('Salvataggio non riuscito');
+    expect(failed).toHaveTextContent('MFABBRI ha aggiornato lo storico');
+    expect(screen.getByLabelText('Codice GOTO')).toHaveValue('146023');
+    fireEvent.click(screen.getByRole('button', { name: 'Ho capito' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Salva e Chiudi' })).toBeEnabled();
+    expect(screen.getByLabelText('Codice GOTO')).toHaveValue('146023');
+  });
+  test('two clicks in the same instant start ONE save (the guard works even before the page redraws)', async () => {
+    await openInitiative();
+    let answer; service.upsertConfiguratoreRecord.mockImplementation(body => new Promise(resolve => { answer = () => resolve({ ...body, payload: JSON.stringify(body.payload) }); }));
+    const button = screen.getByRole('button', { name: 'Salva e Chiudi' });
+    act(() => { button.click(); button.click(); button.click(); });
+    await waitFor(() => expect(answer).toBeDefined());
+    answer();
+    await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent('Salvataggio completato'));
+    expect(service.upsertConfiguratoreRecord).toHaveBeenCalledTimes(1);
+  });
+  test('a second click on Save and Close while it is saving does not start a second save', async () => {
+    await openInitiative();
+    const button = screen.getByRole('button', { name: 'Salva e Chiudi' });
+    fireEvent.click(button); fireEvent.click(button);
+    await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent('Salvataggio completato'));
+    expect(service.upsertConfiguratoreRecord).toHaveBeenCalledTimes(1);
+  });
   test('two saves started together are done one after the other, each from the version the previous one made', async () => {
     await openInitiative();
     fireEvent.click(screen.getByRole('button', { name: /4\. Revisione/ }));
@@ -566,5 +617,154 @@ describe('who else works on the same GOTO, and the chat', () => {
     fireEvent.change(screen.getByLabelText('Titolo', { selector: 'input' }), { target: { value: 'abc' } }); fireEvent.change(screen.getByLabelText('Titolo', { selector: 'input' }), { target: { value: 'abcd' } });
     await act(async () => { jest.advanceTimersByTime(500); });
     expect(service.developmentRequest.mock.calls.filter(([path]) => path === 'presence').length).toBe(first);
+  });
+});
+
+describe('deleting a saved initiative from the archive of the Configuratore', () => {
+  const record = { Id: 'rec-1', record_key: 'C1|2|initiative|goto-9', entity_type: 'initiative_evaluation', contract_id: 'C1', lot_id: '2', title: 'GOTO-9 · Invio',
+    payload: JSON.stringify({ version: 6, lot: '2', initiative: { code: 'GOTO-9', title: 'Invio', system: 'NPSO' }, items: [], importedInterventions: [] }) };
+  const mountAs = roles => render(<ConfiguratorePage onUnauthorized={() => {}} ambienteId={1} codiceContratto="C1" role={roles[0]} roles={roles} />);
+  const openArchive = async roles => { mountAs(roles); await waitFor(() => expect(sectionButtons()).toHaveLength(7)); fireEvent.click(await screen.findByRole('button', { name: /Archivio iniziative/ })); await screen.findByRole('button', { name: 'Seleziona iniziativa GOTO-9 Invio' }); };
+  const trash = () => screen.queryByRole('button', { name: 'Elimina iniziativa GOTO-9' });
+  let confirmSpy;
+  beforeEach(() => {
+    confirmSpy = jest.spyOn(window, 'confirm').mockReturnValue(true);
+    service.getConfiguratoreRecords.mockImplementation(async params => ({ records: params.entity_type === 'initiative_evaluation' ? [record] : [] }));
+    service.deleteConfiguratoreRecord.mockReset().mockResolvedValue({ deleted: true, developmentDeleted: 1 });
+  });
+  afterEach(() => confirmSpy.mockRestore());
+
+  test.each([['Developer'], ['Admin'], ['SuperAdmin']])('a %s sees the delete button', async role => { await openArchive([role]); expect(trash()).toBeInTheDocument(); });
+  test.each([['Manager'], ['Bid Manager'], ['Client'], ['Editor']])('a %s does NOT see it', async role => { await openArchive([role]); expect(trash()).toBeNull(); });
+  test('it asks with the window that says what disappears and what stays — not with the browser confirm — and deletes nothing yet', async () => {
+    await openArchive(['Developer']); fireEvent.click(trash());
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent('GOTO-9'); expect(dialog).toHaveTextContent('lo sviluppo salvato'); expect(dialog).toHaveTextContent('Resta');
+    expect(confirmSpy).not.toHaveBeenCalled(); expect(service.deleteConfiguratoreRecord).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Annulla' })); expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(service.deleteConfiguratoreRecord).not.toHaveBeenCalled();
+  });
+  test('it does not open the initiative when the delete button is pressed', async () => {
+    await openArchive(['Developer']); fireEvent.click(trash()); await screen.findByRole('alertdialog');
+    expect(screen.getByLabelText('Codice GOTO')).toHaveValue('');
+  });
+  test('confirming deletes THAT record, closes the window, reloads the archive and says so', async () => {
+    await openArchive(['Developer']); fireEvent.click(trash());
+    service.getConfiguratoreRecords.mockImplementation(async () => ({ records: [] }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Elimina definitivamente' }));
+    await waitFor(() => expect(service.deleteConfiguratoreRecord).toHaveBeenCalledWith('rec-1'));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(document.body).toHaveTextContent('Iniziativa eliminata'));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Seleziona iniziativa GOTO-9 Invio' })).toBeNull());
+  });
+  test('an initiative a colleague already deleted: the window says so (no false «eliminata») and the archive is reloaded', async () => {
+    service.deleteConfiguratoreRecord.mockResolvedValue({ deleted: false, developmentDeleted: 0 });
+    await openArchive(['Developer']); fireEvent.click(trash());
+    const loads = service.getConfiguratoreRecords.mock.calls.length;
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Elimina definitivamente' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('non risulta più salvata');
+    expect(document.body).not.toHaveTextContent('Iniziativa eliminata');
+    await waitFor(() => expect(service.getConfiguratoreRecords.mock.calls.length).toBeGreaterThan(loads));
+  });
+  test('a failed deletion keeps the window open with the reason, and the initiative stays listed', async () => {
+    service.deleteConfiguratoreRecord.mockRejectedValue(new Error('Errore eliminazione record configuratore'));
+    await openArchive(['Developer']); fireEvent.click(trash());
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Elimina definitivamente' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Errore eliminazione record configuratore');
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument(); expect(screen.getByRole('button', { name: 'Seleziona iniziativa GOTO-9 Invio' })).toBeInTheDocument();
+  });
+});
+
+describe('deleting an initiative from «Analisi condivise e revisioni» (where an imported initiative lives)', () => {
+  const revision = { id: 7, goto: '146023', version: 2, author: 'io', createdAt: '2026-01-02T10:00:00Z', reason: 'x', payload: JSON.stringify({ title: 'Invio prenotazione', system: 'NPSO', decisions: [], estimate: {} }) };
+  const offer = { Id: 'rec-1', record_key: 'C1|2|initiative|146023', entity_type: 'initiative_evaluation', contract_id: 'C1', lot_id: '2', title: 'x', payload: JSON.stringify({ initiative: { code: '146023', title: 'Invio prenotazione' }, items: [], version: 1 }) };
+  const other = { Id: 'rec-2', record_key: 'C1|2|initiative|999', entity_type: 'initiative_evaluation', contract_id: 'C1', lot_id: '2', title: 'y', payload: JSON.stringify({ initiative: { code: '999', title: 'Altra' }, items: [], version: 1 }) };
+  const mountAs = roles => render(<ConfiguratorePage onUnauthorized={() => {}} ambienteId={1} codiceContratto="C1" role={roles[0]} roles={roles} />);
+  const openArchive = async roles => { mountAs(roles); await waitFor(() => expect(sectionButtons()).toHaveLength(7)); fireEvent.click(await screen.findByRole('button', { name: /Archivio iniziative/ })); await screen.findByText('Analisi condivise e revisioni'); };
+  const sharedTrash = () => document.querySelector('.workspace-library-item [aria-label="Elimina iniziativa 146023"]');
+  let rows;
+  beforeEach(() => {
+    rows = [revision];
+    service.workspaceRequest.mockReset().mockImplementation(async path => (String(path).startsWith('related') ? [] : String(path) === '' ? rows : []));
+    service.getConfiguratoreRecords.mockReset().mockImplementation(async params => ({ records: params.entity_type === 'initiative_evaluation' ? [offer, other] : [] }));
+    service.deleteWorkspace.mockReset().mockResolvedValue({ deleted: 2 });
+    service.deleteConfiguratoreRecord.mockReset().mockResolvedValue({ deleted: true, developmentDeleted: 1 });
+  });
+
+  test.each([['Admin'], ['Developer'], ['SuperAdmin']])('a %s sees the ✕ on the shared analysis', async role => { await openArchive([role]); expect(sharedTrash()).not.toBeNull(); });
+  test.each([['Manager'], ['Bid Manager'], ['Client'], ['Editor']])('a %s does NOT', async role => { await openArchive([role]); expect(sharedTrash()).toBeNull(); });
+  test('the ✕ is not inside the row button, and pressing it does not open the analysis', async () => {
+    await openArchive(['Developer']);
+    expect(sharedTrash().closest('button.workspace-library-row')).toBeNull();
+    fireEvent.click(sharedTrash()); const dialog = await screen.findByRole('alertdialog');
+    expect(screen.getByLabelText('Codice GOTO')).toHaveValue('');
+    expect(dialog).toHaveTextContent('146023'); expect(dialog).toHaveTextContent('tutte le revisioni condivise'); expect(dialog).toHaveTextContent('l’offerta salvata con lo stesso GOTO'); expect(dialog).toHaveTextContent('solo un SuperAdmin');
+    expect(service.deleteWorkspace).not.toHaveBeenCalled();
+  });
+  test('confirming deletes the shared revisions AND the saved offer of THAT GOTO only (not the other initiative), then reloads both lists', async () => {
+    await openArchive(['Developer']); fireEvent.click(sharedTrash());
+    rows = []; service.getConfiguratoreRecords.mockImplementation(async () => ({ records: [other] }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Elimina definitivamente' }));
+    await waitFor(() => expect(service.deleteWorkspace).toHaveBeenCalledWith('146023'));
+    await waitFor(() => expect(service.deleteConfiguratoreRecord).toHaveBeenCalledTimes(1)); expect(service.deleteConfiguratoreRecord).toHaveBeenCalledWith('rec-1');
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(document.body).toHaveTextContent('Iniziativa eliminata'));
+    await waitFor(() => expect(screen.queryByText('Invio prenotazione')).toBeNull());
+  });
+  test('when the analysis is refused (approved), NOTHING is deleted — not even the saved offer — and the reason is shown', async () => {
+    service.deleteWorkspace.mockRejectedValue(new Error('Questa analisi ha una revisione approvata: le può eliminare solo un SuperAdmin.'));
+    await openArchive(['Admin']); fireEvent.click(sharedTrash());
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Elimina definitivamente' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('solo un SuperAdmin');
+    expect(service.deleteConfiguratoreRecord).not.toHaveBeenCalled(); expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+  });
+  test('when the saved offer fails after the analysis went, it says exactly that and retrying does not fail on the analysis already gone', async () => {
+    service.deleteConfiguratoreRecord.mockRejectedValueOnce(new Error('Errore eliminazione record configuratore'));
+    await openArchive(['Developer']); fireEvent.click(sharedTrash());
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Elimina definitivamente' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Le revisioni condivise sono state eliminate, ma l’offerta salvata no');
+    service.deleteWorkspace.mockResolvedValue({ deleted: 0 });
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Elimina definitivamente' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull()); expect(service.deleteConfiguratoreRecord).toHaveBeenCalledTimes(2);
+  });
+  test('an analysis with no saved offer says only the revisions go', async () => {
+    service.getConfiguratoreRecords.mockImplementation(async () => ({ records: [other] }));
+    await openArchive(['Developer']); fireEvent.click(sharedTrash());
+    const dialog = await screen.findByRole('alertdialog'); expect(dialog).not.toHaveTextContent('con lo stesso GOTO');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Elimina definitivamente' }));
+    await waitFor(() => expect(service.deleteWorkspace).toHaveBeenCalledWith('146023')); expect(service.deleteConfiguratoreRecord).not.toHaveBeenCalled();
+  });
+});
+
+describe('the «?» help buttons next to each macro function of the Configuratore', () => {
+  const LABELS = ['Dati iniziativa', 'Workspace documentale', 'Razionali e vincoli con l’AI', 'Soluzione', 'Analisi condivisa', 'Codice sorgente', 'Conoscenza dell’Iniziativa'];
+  const help = name => screen.getByRole('button', { name: `Come si usa: ${name}` });
+  beforeEach(() => { HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); }; HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); }; mount(); });
+  test('each of the seven sections has its own «?», named after the section', async () => {
+    await waitFor(() => expect(sectionButtons()).toHaveLength(7));
+    LABELS.forEach(name => expect(help(name)).toBeInTheDocument());
+  });
+  test('the «?» is NOT inside the button that opens the section (a button inside a button is invalid) and pressing it does not open or close the section', async () => {
+    await waitFor(() => expect(sectionButtons()).toHaveLength(7));
+    const row = screen.getByRole('region', { name: 'Workspace documentale' }); const toggle = row.querySelector('.secrow-toggle');
+    expect(help('Workspace documentale').closest('.secrow-toggle')).toBeNull(); expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(help('Workspace documentale')); expect(toggle).toHaveAttribute('aria-expanded', 'false');                  // the help opened, the section did not
+    expect(screen.getByRole('dialog', { name: 'Come si usa: Workspace documentale' })).toHaveTextContent('Trascina i file in');
+  });
+  test('«Dati iniziativa» explains what to do right there, with the real labels, and points to the right chapter', async () => {
+    await waitFor(() => expect(sectionButtons()).toHaveLength(7)); fireEvent.click(help('Dati iniziativa'));
+    const panel = screen.getByRole('dialog', { name: 'Come si usa: Dati iniziativa' });
+    ['Codice GOTO', '+ Aggiungi applicativo…', 'Analizza e suggerisci'].forEach(label => expect(panel).toHaveTextContent(label));
+    fireEvent.click(within(panel).getByRole('button', { name: 'Apri il capitolo completo del manuale →' }));
+    expect(document.querySelector('dialog.tow-manual h3')).toHaveTextContent('Passo 1 · Dati dell’iniziativa');
+  });
+  test('every step has a «?» next to its title, and it changes with the step', async () => {
+    await waitFor(() => expect(sectionButtons()).toHaveLength(7)); expect(help('Passo 1 · Iniziativa')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Codice GOTO'), { target: { value: 'G1' } }); fireEvent.click(screen.getByRole('button', { name: /2\. Interventi/ }));
+    expect(help('Passo 2 · Interventi')).toBeInTheDocument(); expect(screen.queryByRole('button', { name: 'Come si usa: Passo 1 · Iniziativa' })).toBeNull();
+  });
+  test('the help panel can be closed with Escape and does not leave the page stuck', async () => {
+    await waitFor(() => expect(sectionButtons()).toHaveLength(7)); fireEvent.click(help('Soluzione')); expect(screen.getByRole('dialog')).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: 'Escape' }); expect(screen.queryByRole('dialog', { name: 'Come si usa: Soluzione' })).toBeNull(); expect(help('Soluzione')).toHaveFocus();
   });
 });

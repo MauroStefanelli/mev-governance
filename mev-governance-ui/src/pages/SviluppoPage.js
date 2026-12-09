@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import DevelopmentActivities from '../configuratore/ActivityDevelopmentPanel';
 import ProjectPreparationPanel from '../configuratore/ProjectPreparationPanel';
 import JourneyBar from '../configuratore/JourneyBar';
+import WorkflowButton from '../configuratore/WorkflowButton';
+import { developmentFlow } from '../configuratore/workflowModel';
 import CollaborationPanel from '../configuratore/CollaborationPanel';
 import { indexSummaries, initiativeKey, activityLine, displayName } from '../configuratore/developmentCollaboration';
 import { developmentActivities } from '../configuratore/developmentActivityModel';
@@ -11,7 +13,10 @@ import { computeJourney, developmentSummary, hasCode } from '../configuratore/de
 import { approvedInterventions, buildCodeChangeRequest, implementationMarkdown, developmentDocumentMarkdown, downloadBlob, repositorySummary } from '../configuratore/developmentPackages';
 import { saveAndClose } from '../configuratore/saveAndClose';
 import { KINDS, KIND_ORDER, countByKind, confirmedEntries } from '../configuratore/rationaleKnowledge';
-import { getConfiguratoreRecords, getConfiguratoreContracts, analyzeDevelopmentWithAi, developmentRequest } from '../services/mevService';
+import { getConfiguratoreRecords, getConfiguratoreContracts, analyzeDevelopmentWithAi, developmentRequest, deleteConfiguratoreRecord } from '../services/mevService';
+import DeleteInitiativeDialog, { canDeleteInitiatives, initiativeLabel } from '../configuratore/DeleteInitiativeDialog';
+import HelpHint from '../configuratore/HelpHint';
+import { HELP } from '../configuratore/helpTopics';
 import { APP_DATA, appNorm, sourceFileAllowed, ignoredSourcePath } from '../configuratore/configuratoreCore';
 import useSourceLibrary from '../configuratore/useSourceLibrary';
 import SourceLibraryPanel from '../configuratore/SourceLibraryPanel';
@@ -21,7 +26,10 @@ import '../configuratore/developmentPage.css';
 const stamp = value => value ? new Date(value).toLocaleDateString('it-IT', { day: '2-digit', month: 'short', year: 'numeric' }) : '';
 const unauthorized = error => { try { const status = JSON.parse(error.message).status; return status === 401 || status === 403; } catch { return false; } };
 
-export default function SviluppoPage({ onUnauthorized, ambienteId, codiceContratto }) {
+export default function SviluppoPage({ onUnauthorized, ambienteId, codiceContratto, role, roles }) {
+  const myRoles = roles && roles.length ? roles : role ? [role] : [];
+  const mayDelete = canDeleteInitiatives(myRoles);
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const [list, setList] = useState([]);
   const [summaries, setSummaries] = useState({});
   const [activity, setActivity] = useState({});
@@ -95,6 +103,15 @@ export default function SviluppoPage({ onUnauthorized, ambienteId, codiceContrat
   const journey = useMemo(() => loaded ? computeJourney({ activities, plans, preparation, delivery, applications: linkedApplications, files, techProfile,
     approvedCount: approved.length, dirty, revision: loaded.revision }) : null, [loaded, activities, plans, preparation, delivery, linkedApplications, files, techProfile, approved, dirty]);
 
+  // Il percorso passo dopo passo usa lo STESSO calcolo della barra delle fasi: i due non possono dire cose diverse.
+  const workflow = useMemo(() => developmentFlow(journey, { activities: activities.length, saved: !!loaded && !dirty && !!loaded.revision, opened: !!loaded }), [journey, activities.length, loaded, dirty]);
+  const listFlow = useMemo(() => developmentFlow(null, { activities: 0, saved: false, opened: false }), []);
+  const goToWorkflowStep = target => {
+    const to = target.go || {};
+    if (to.phase) { setPhase(to.phase); window.scrollTo?.({ top: 0, behavior: 'smooth' }); }
+    else requestAnimationFrame(() => { const group = document.querySelector('.dev-head-actions'); group?.scrollIntoView?.({ behavior: 'smooth', block: 'center' }); const button = group?.querySelector('.dev-btn-primary'); if (button && !button.disabled) button.focus(); });   // disattivato = niente da salvare: si scorre soltanto
+  };
+
   const save = async () => {
     setBusy('save'); setError(''); setMessage('');
     try {
@@ -140,8 +157,9 @@ export default function SviluppoPage({ onUnauthorized, ambienteId, codiceContrat
     </header>
     {error && <p role="alert" className="development-alert">{error}</p>}
     <section className="dev-card" aria-label="Iniziative da sviluppare">
-      <div className="dev-card-head"><h3>Iniziative valutate <span>{rows.length}</span></h3>
-        <div className="dev-card-tools"><label className="dev-sr-only" htmlFor="dev-search">Cerca per GOTO, titolo o sistema</label>
+      <div className="dev-card-head"><h3>Iniziative valutate <span>{rows.length}</span> <HelpHint topic={HELP.devElenco} label="Iniziative valutate" /></h3>
+        <div className="dev-card-tools"><WorkflowButton label="Percorso passo dopo passo" flow={listFlow} title="Come portare un’iniziativa allo sviluppo" subtitle="I passi, nell’ordine. Apri un’iniziativa dall’elenco per vedere a che punto è." canGo={false} />
+          <label className="dev-sr-only" htmlFor="dev-search">Cerca per GOTO, titolo o sistema</label>
           <input id="dev-search" className="development-search" placeholder="Cerca per GOTO, titolo o sistema" value={search} onChange={e => setSearch(e.target.value)} />
           <button type="button" className="dev-btn" onClick={refresh} disabled={loadingList}>↻ Aggiorna</button></div></div>
       {listError && <p role="alert" className="development-alert">{listError}</p>}
@@ -150,7 +168,7 @@ export default function SviluppoPage({ onUnauthorized, ambienteId, codiceContrat
       <div className="dev-list">
         {rows.map(({ record, evaluation }) => {
           const summary = summaries[record.record_key]; const count = (evaluation.items || []).length;
-          return <button type="button" className="dev-list-row" key={record.record_key || record.Id} disabled={busy === 'open'} onClick={() => open(record)}>
+          return <div className="dev-list-item" key={record.record_key || record.Id}><button type="button" className="dev-list-row" disabled={busy === 'open'} onClick={() => open(record)}>
             <span className="dev-list-id">{evaluation.initiative?.code || 'Senza GOTO'}</span>
             <span className="dev-list-main"><strong>{evaluation.initiative?.title || record.title}</strong>
               <small>{evaluation.initiative?.system || 'Sistema non indicato'} · {count} attività · valutata il {stamp(record.updated_at)}</small></span>
@@ -163,10 +181,18 @@ export default function SviluppoPage({ onUnauthorized, ambienteId, codiceContrat
               return <><small className="dev-list-worked">{line.worked}</small>
                 {line.online.length > 0 && <span className="dev-list-online" title={line.online.map(displayName).join(', ')}><span className="dev-live-dot" aria-hidden="true" />{line.online.length === 1 ? `${displayName(line.online[0])} è collegato` : `${line.online.length} collegati ora`}</span>}</>; })()}</span>
             <span className="dev-list-go" aria-hidden="true">›</span>
-          </button>;
+          </button>
+          {mayDelete && <button type="button" className="dev-list-delete" aria-label={`Elimina iniziativa ${evaluation.initiative?.code || evaluation.initiative?.title || record.title}`} title="Elimina l’iniziativa salvata"
+            onClick={() => setDeleteTarget({ id: record.Id || record.id, ...initiativeLabel(record, evaluation) })}>✕</button>}
+          </div>;
         })}
       </div>
     </section>
+    {deleteTarget && <DeleteInitiativeDialog initiative={deleteTarget} onCancel={() => setDeleteTarget(null)} onConfirm={async () => {
+      const result = await deleteConfiguratoreRecord(deleteTarget.id);
+      if (result && result.deleted === false) { setDeleteTarget(null); await refresh(); throw new Error('L’iniziativa non risultava più salvata: ho aggiornato l’elenco.'); }
+      setDeleteTarget(null); setMessage(''); await refresh();
+    }} />}
   </div>;
 
   const generated = activities.filter(a => hasCode(plans[a.key])).length;
@@ -237,6 +263,7 @@ export default function SviluppoPage({ onUnauthorized, ambienteId, codiceContrat
         <h2>{heading.code} · {heading.title}</h2>
         <div className="dev-chips"><span>{heading.system || 'Sistema non indicato'}</span><span>Contratto {loaded.contractId}</span><span>Lotto {loaded.lot}</span><span>{activities.length} attività</span></div></div>
       <div className="dev-head-actions">
+        <WorkflowButton label="Percorso passo dopo passo" flow={workflow} title="Come portare l’iniziativa allo sviluppo" subtitle="Dai sorgenti alla consegna e alle evidenze. Lo stato di ogni passo viene dai dati di questa iniziativa." onGo={goToWorkflowStep} />
         {dirty && <span className="development-dirty" role="status">Modifiche non salvate</span>}
         <button type="button" className="dev-btn dev-btn-primary" onClick={save} disabled={!!busy || !dirty}>{busy === 'save' ? 'Salvataggio…' : 'Salva sviluppo'}</button>
         <button type="button" className="dev-btn" onClick={() => saveAndClose(save, close)} disabled={!!busy}>Salva e chiudi</button>
