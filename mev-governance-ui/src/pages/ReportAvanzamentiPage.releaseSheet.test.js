@@ -202,3 +202,78 @@ describe('GoTo «TBD» ripetuto anche sullo stesso sistema', () => {
     expect(await screen.findByText(/Applica 2 righe/)).toBeInTheDocument(); expect(screen.getAllByTestId('ambiguous-line')).toHaveLength(1);
   });
 });
+
+// ---------------------------------------------------------------- la tabella della release e le MEV scritte in modo diverso
+describe('quali MEV compaiono in una release', () => {
+  const mevs = [
+    { id: 1, excelId: 1, goTo: '145480', applicativo: 'NPSO', descrizione: 'Scritta con il punto', stato: 'Approvato', releaseExcel: 'R.27.01', importoExcel: 1 },
+    { id: 2, excelId: 2, goTo: '146023', applicativo: 'ILP', descrizione: 'Scritta con il trattino basso', stato: 'Approvato', releaseExcel: 'R.27_01', importoExcel: 1 },
+    { id: 3, excelId: 3, goTo: '147000', applicativo: 'SAP', descrizione: 'Solo in P Release', stato: 'Approvato', releaseExcel: '', pRelease: 'R 27.01', importoExcel: 1 },
+    { id: 4, excelId: 4, goTo: '148000', applicativo: 'BEP', descrizione: 'Altra release', stato: 'Approvato', releaseExcel: 'R.27.10', importoExcel: 1 },
+    { id: 5, excelId: 5, goTo: '149000', applicativo: 'BEP', descrizione: 'Con suffisso', stato: 'Approvato', releaseExcel: 'R.27.01_EXTRA', importoExcel: 1 },
+    { id: 6, excelId: 6, goTo: '150000', applicativo: 'BEP', descrizione: 'Eliminata', stato: 'Eliminato', releaseExcel: 'R.27.01', importoExcel: 1 },
+    { id: 7, excelId: 7, goTo: '151000', applicativo: 'Collaudo', descrizione: 'Sistema escluso', stato: 'Approvato', releaseExcel: 'R.27.01', importoExcel: 1 },
+  ];
+  const mountRelease = async (release, extra = {}) => {
+    Object.keys(service_mocks).forEach(key => delete service_mocks[key]); localStorage.clear(); localStorage.setItem('reportAvanzamenti_release_1', release);
+    service_mocks.getMevList = jest.fn(async () => mevs); service_mocks.getRtiSocieta = jest.fn(async () => []); service_mocks.getReleaseSchedules = jest.fn(async () => ({ records: (extra.releases || ['R.27.01']).map((title, i) => ({ id: `r${i}`, title })) }));
+    service_mocks.getReleaseProgress = jest.fn(async () => extra.progress || []); service_mocks.putReleaseProgress = jest.fn(async () => ({})); service_mocks.upsertReleaseSchedule = jest.fn(async () => ({})); service_mocks.deleteReleaseSchedule = jest.fn(async () => ({}));
+    return render(<ReportAvanzamentiPage ambienteId="1" role="Admin" roles={['Admin']} />);
+  };
+  const shown = () => ['Scritta con il punto', 'Scritta con il trattino basso', 'Solo in P Release', 'Altra release', 'Con suffisso', 'Eliminata', 'Sistema escluso'].filter(t => screen.queryByText(t));
+
+  test('la release R.27.01 mostra le MEV che la scrivono R.27.01, R.27_01 o R 27.01 (anche solo in P Release), e non le altre', async () => {
+    await mountRelease('R.27.01'); await screen.findByText('Scritta con il punto');
+    expect(shown()).toEqual(['Scritta con il punto', 'Scritta con il trattino basso', 'Solo in P Release']);
+  });
+  test('R.27.10 e R.27.01_EXTRA non entrano in R.27.01 (release diverse), e le MEV eliminate o dei sistemi esclusi restano fuori come prima', async () => {
+    await mountRelease('R.27.01'); await screen.findByText('Scritta con il punto'); ['Altra release', 'Con suffisso', 'Eliminata', 'Sistema escluso'].forEach(t => expect(screen.queryByText(t)).toBeNull());
+  });
+  test('il contatore dice quante attività ci sono davvero', async () => { await mountRelease('R.27.01'); await screen.findByText('Scritta con il punto'); expect(screen.getByRole('heading', { name: /Attività della release\s*3/ })).toBeInTheDocument(); });
+  test('la release scritta con il trattino basso nel calendario mostra le stesse MEV', async () => { await mountRelease('R.27_01', { releases: ['R.27_01'] }); await screen.findByText('Scritta con il punto'); expect(shown()).toEqual(['Scritta con il punto', 'Scritta con il trattino basso', 'Solo in P Release']); });
+  test('la release con suffisso mostra solo le sue MEV', async () => { await mountRelease('R.27.01_EXTRA', { releases: ['R.27.01_EXTRA'] }); await screen.findByText('Con suffisso'); expect(shown()).toEqual(['Con suffisso']); });
+  test('«Tutte le release» le mostra tutte (tranne eliminate e sistemi esclusi), come prima', async () => { await mountRelease('__ALL__'); await screen.findByText('Scritta con il punto'); expect(shown()).toEqual(['Scritta con il punto', 'Scritta con il trattino basso', 'Solo in P Release', 'Altra release', 'Con suffisso']); });
+
+  test('l\'import in R.27.01 trova anche la MEV scritta R.27_01: prima non compariva e le righe del file risultavano «non trovate»', async () => {
+    await mountRelease('R.27.01'); await screen.findByText('Scritta con il punto'); await upload(workbookFile({ 'R.27_01': [['GOTO', 'Sistemi', 'Requisito'], ['145480', 'NPSO', 10], ['146023', 'ILP', 20], ['147000', 'SAP', 30]] }));
+    expect(await screen.findByText('Anteprima Import Excel')).toBeInTheDocument(); expect(screen.getByText(/Applica 3 righe/)).toBeInTheDocument(); expect(screen.queryByText('ID / GoTo non trovati')).toBeNull();
+  });
+  test('salvando su «Tutte le release» una MEV scritta R.27_01 va nella release R.27.01 del calendario, non in una release «fantasma» R.27_01', async () => {
+    await mountRelease('__ALL__'); await screen.findByText('Scritta con il trattino basso'); await upload(workbookFile({ 'R.27_01': [['GOTO', 'Requisito'], ['146023', 20]] }));
+    fireEvent.click(await screen.findByRole('button', { name: /Applica 1 righe/ })); await screen.findByText(/Importate 1 righe/); fireEvent.click(screen.getByRole('button', { name: /Salva tutto/ })); await waitFor(() => expect(service_mocks.putReleaseProgress).toHaveBeenCalled());
+    expect(service_mocks.putReleaseProgress.mock.calls.map(call => call[1])).toEqual(['R.27.01']);
+  });
+
+  test('se il calendario ha entrambe R.27.01 e R.27_01, una MEV si salva nella release IDENTICA alla sua scrittura, qualunque sia l\'ordine del menu', async () => {
+    // nel menu l'ordine e' R.27_01, R.27.01: una MEV scritta R.27.01 deve andare a R.27.01 (seconda), non a R.27_01 (prima equivalente)
+    await mountRelease('__ALL__', { releases: ['R.27.01', 'R.27_01'] }); await screen.findByText('Scritta con il punto'); await upload(workbookFile({ 'R.27.01': [['GOTO', 'Requisito'], ['145480', 20]] }));
+    fireEvent.click(await screen.findByRole('button', { name: /Applica 1 righe/ })); await screen.findByText(/Importate 1 righe/); fireEvent.click(screen.getByRole('button', { name: /Salva tutto/ })); await waitFor(() => expect(service_mocks.putReleaseProgress).toHaveBeenCalled());
+    expect(service_mocks.putReleaseProgress.mock.calls.map(call => call[1])).toEqual(['R.27.01']);
+  });
+  test('e una MEV scritta R.27_01 va a R.27_01', async () => {
+    await mountRelease('__ALL__', { releases: ['R.27.01', 'R.27_01'] }); await screen.findByText('Scritta con il trattino basso'); await upload(workbookFile({ 'R.27_01': [['GOTO', 'Requisito'], ['146023', 20]] }));
+    fireEvent.click(await screen.findByRole('button', { name: /Applica 1 righe/ })); await screen.findByText(/Importate 1 righe/); fireEvent.click(screen.getByRole('button', { name: /Salva tutto/ })); await waitFor(() => expect(service_mocks.putReleaseProgress).toHaveBeenCalled());
+    expect(service_mocks.putReleaseProgress.mock.calls.map(call => call[1])).toEqual(['R.27_01']);
+  });
+  test('il calendario si carica dopo le MEV: la mappa delle release si aggiorna e il salvataggio usa il nome del calendario', async () => {
+    let release; const gate = new Promise(resolve => { release = resolve; }); await mountRelease('__ALL__'); service_mocks.getReleaseSchedules = jest.fn(async () => { await gate; return { records: [{ id: 'a', title: 'R.27.01' }] }; });
+    await screen.findByText('Scritta con il trattino basso'); release(); await upload(workbookFile({ 'R.27_01': [['GOTO', 'Requisito'], ['146023', 20]] })); fireEvent.click(await screen.findByRole('button', { name: /Applica 1 righe/ })); await screen.findByText(/Importate 1 righe/);
+    fireEvent.click(screen.getByRole('button', { name: /Salva tutto/ })); await waitFor(() => expect(service_mocks.putReleaseProgress).toHaveBeenCalled()); expect(service_mocks.putReleaseProgress.mock.calls.map(call => call[1])).toEqual(['R.27.01']);
+  });
+  test('una release senza dati importati mostra comunque le sue MEV, e la pagina lo spiega (non sono dati importati)', async () => {
+    await mountRelease('R.27.01'); await screen.findByText('Scritta con il punto'); expect(screen.getByTestId('release-source')).toHaveTextContent('compaiono appena la release esiste, anche prima di importare l’avanzamento'); expect(screen.getByTestId('release-source')).toHaveTextContent('per cancellare i valori usa «Elimina dati»');
+    expect(service_mocks.getReleaseProgress).toHaveBeenCalled(); expect(service_mocks.putReleaseProgress).not.toHaveBeenCalled();
+  });
+  test('la spiegazione non compare su «Tutte le release»', async () => { await mountRelease('__ALL__'); await screen.findByText('Scritta con il punto'); expect(screen.queryByTestId('release-source')).toBeNull(); });
+  test('i valori di avanzamento già salvati per la release si rivedono quando la release torna a esistere (Elimina release non li cancella)', async () => {
+    const progress = [{ title: 'R.27.01', payload: { rows: { 1: { requisito: 80 } } } }];
+    await mountRelease('R.27.01', { progress }); await screen.findByText('Scritta con il punto'); await waitFor(() => expect(service_mocks.getReleaseProgress).toHaveBeenCalledWith('poste-tet-2025', 'R.27.01'));
+    // la riga della MEV 1 mostra il valore salvato (80%) nella colonna Requisito
+    await waitFor(() => expect(screen.getByText('Scritta con il punto').closest('tr')).toHaveTextContent('80%'));
+  });
+  test('«Elimina release» non cancella i dati di avanzamento: la finestra lo dice e non viene chiamata nessuna cancellazione dei dati', async () => {
+    const del = jest.fn(async () => ({})); await mountRelease('R.27.01'); await screen.findByText('Scritta con il punto'); service_mocks.deleteAllReleaseProgress = del;
+    fireEvent.click(await screen.findByTitle('Elimina release dal calendario')); expect(screen.getByText(/I dati di avanzamento associati/)).toHaveTextContent('non vengono eliminati'); fireEvent.click(screen.getByRole('button', { name: 'Sì, elimina' }));
+    await waitFor(() => expect(service_mocks.deleteReleaseSchedule).toHaveBeenCalled()); expect(del).not.toHaveBeenCalled();
+  });
+});

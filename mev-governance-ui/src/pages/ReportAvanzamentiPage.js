@@ -484,10 +484,8 @@ export default function ReportAvanzamentiPage({ onUnauthorized, ambienteId, role
       if (!stato || STATI_ESCLUSI.has(stato))        return false;
       if (SISTEMI_ESCLUSI.has(sistema))              return false;
       if (selectedRelease === "__ALL__") return true;
-      return (
-        (r.releaseExcel || "").trim() === selectedRelease ||
-        (r.pRelease     || "").trim() === selectedRelease
-      );
+      // La stessa release scritta in modo leggermente diverso (R.27.01 / R.27_01 / R 27.01) e' la stessa; R.27.01_EXTRA o R.27.10 no
+      return sameRelease(r.releaseExcel, selectedRelease) || sameRelease(r.pRelease, selectedRelease);
     });
   }, [mevRows, selectedRelease]);
 
@@ -495,10 +493,12 @@ export default function ReportAvanzamentiPage({ onUnauthorized, ambienteId, role
   const mevReleaseMap = useMemo(() => {
     const map = {};
     mevRows.forEach(r => {
-      map[String(r.id)] = (r.releaseExcel || r.pRelease || "").trim();
+      const written = (r.releaseExcel || r.pRelease || "").trim();
+      // Se la release della MEV e' scritta in modo leggermente diverso (R.27_01) ma nel calendario esiste la stessa release (R.27.01), i dati si salvano sotto quella del calendario
+      map[String(r.id)] = (releases || []).find(name => name === written) || (releases || []).find(name => sameRelease(name, written)) || written;
     });
     return map;
-  }, [mevRows]);
+  }, [mevRows, releases]);
 
   // KPI
   const kpis = useMemo(() => ({
@@ -946,6 +946,11 @@ export default function ReportAvanzamentiPage({ onUnauthorized, ambienteId, role
         <div className="ra-table" style={{ overflowX: "auto", borderRadius: 14,
           boxShadow: "0 2px 12px rgba(0,0,0,0.07)", border: `1px solid ${C.border}` }}>
             <div className="ra-table-heading"><div><span className="ra-eyebrow">PANORAMICA OPERATIVA</span><h2>Attività della release <span>{filteredRows.length}</span></h2></div><p>Seleziona un&apos;attività per aprire il dettaglio →</p></div>
+            {selectedRelease !== "__ALL__" && (
+              <p data-testid="release-source" style={{ margin: "0 0 10px", padding: "0 4px", fontSize: 12, color: C.muted }}>
+                Le attività sono le MEV che hanno questa release nella colonna «Release» o «P Release» (scritta anche R.27_01 o R 27.01 conta come la stessa): compaiono appena la release esiste, anche prima di importare l’avanzamento dall’Excel. Eliminare o ricreare una release non cambia le MEV né i loro valori di avanzamento: per cancellare i valori usa «Elimina dati».
+              </p>
+            )}
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12, background: C.surface }}>
             <thead>
               <tr style={{ background: C.head, color: "#fff", position: "sticky", top: 0, zIndex: 5 }}>
