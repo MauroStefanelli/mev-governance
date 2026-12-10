@@ -22,3 +22,17 @@ export function findReleaseSheet(sheetNames, release) {
   const inside = names.find(name => containsRelease(name, release)); if (inside) return { sheet: inside, how: 'contenuto' };
   return null;
 }
+
+// «Tutte le release»: il file ha un foglio per release. Per ogni foglio si cerca la release dell'app che e' la STESSA (stessa scrittura a parte i separatori); un foglio che
+// non corrisponde a nessuna release dell'app (copertine, riferimenti, «R 26.07 _SAL» se l'app non ha quella release) NON si importa e viene elencato.
+// Una release dell'app puo' avere piu' fogli equivalenti (R.26.03 e R.26_03): si importano entrambi, in ordine, e quello piu' avanti prevale solo dove ha un valore.
+// Restituisce { sheets: [{ sheet, release, how }], skipped: [nomi] }.
+export function planAllReleases(sheetNames, releases) {
+  const known = (releases || []).filter(name => releaseParts(name).length > 0);
+  const sheets = []; const skipped = [];
+  for (const sheet of sheetNames || []) {
+    const match = known.find(name => String(name).trim().toLowerCase() === String(sheet).trim().toLowerCase()) || known.find(name => sameRelease(name, sheet));
+    if (match) sheets.push({ sheet, release: match, how: String(match).trim().toLowerCase() === String(sheet).trim().toLowerCase() ? 'identico' : 'equivalente' }); else skipped.push(sheet);
+  }
+  return { sheets, skipped };
+}

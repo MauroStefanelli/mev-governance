@@ -51,3 +51,78 @@ test('applicando l\'import i valori del foglio arrivano alle righe della release
   await mount(); await upload(workbookFile({ 'R.27_01': sheetRows })); fireEvent.click(await screen.findByRole('button', { name: /Applica 2 righe/ }));
   expect(await screen.findByText(/Importate 2 righe/)).toBeInTheDocument();
 });
+
+// ---------------------------------------------------------------- «Tutte le release»
+describe('importare dal file con «Tutte le release» selezionato', () => {
+  const allMev = [
+    { id: 201, excelId: 201, goTo: '145480', applicativo: 'NPSO', descrizione: 'Add-on collaudo', stato: 'Approvato', releaseExcel: 'R.27.01', importoExcel: 100 },
+    { id: 202, excelId: 202, goTo: '146023', applicativo: 'ILP', descrizione: 'Invio prenotazione', stato: 'Approvato', releaseExcel: 'R.26.05', importoExcel: 50 },
+    { id: 203, excelId: 203, goTo: '147000', applicativo: 'SAP', descrizione: 'Terza', stato: 'Approvato', releaseExcel: 'R.26.03_EXTRA', importoExcel: 20 },
+    { id: 204, excelId: 204, goTo: '148000', applicativo: 'BEP', descrizione: 'Quarta', stato: 'Approvato', releaseExcel: 'R.26.03', importoExcel: 20 },
+  ];
+  const releaseNames = ['R.27.01', 'R.26.05', 'R.26.03_EXTRA', 'R.26.03'];
+  const mountAll = async () => {
+    Object.keys(service_mocks).forEach(key => delete service_mocks[key]); localStorage.clear(); localStorage.setItem('reportAvanzamenti_release_1', '__ALL__');
+    service_mocks.getMevList = jest.fn(async () => allMev); service_mocks.getRtiSocieta = jest.fn(async () => []);
+    service_mocks.getReleaseSchedules = jest.fn(async () => ({ records: releaseNames.map((title, i) => ({ id: `r${i}`, title })) })); service_mocks.getReleaseProgress = jest.fn(async () => []);
+    service_mocks.putReleaseProgress = jest.fn(async () => ({}));
+    const view = render(<ReportAvanzamentiPage ambienteId="1" role="Admin" roles={['Admin']} />); await screen.findByText('145480'); return view;
+  };
+  // il file del tuo caso reale, in piccolo: R.27_01 e R.26_05 scritti con il trattino basso, un foglio con suffisso che l'app non ha, e fogli che non sono release
+  const realLikeFile = () => workbookFile({
+    'R.27_01': [['GOTO', 'Requisito', 'Sviluppo'], ['145480', 80, 50]], 'R.26_05': [['GOTO', 'Requisito', 'Sviluppo'], ['146023', 100, 25]],
+    'R.26.03_EXTRA': [['GOTO', 'Requisito', 'Sviluppo'], ['147000', 10, 5]], 'R.26.03': [['GOTO', 'Requisito'], ['148000', 70]],
+    'R 26.07 _SAL': [['GOTO', 'Requisito'], ['145480', 1]], 'R 25.01 TEC': [['GOTO', 'Requisito'], ['145480', 2]], 'Release di Business': [['x']], 'Riferimenti Estate 2026': [['x']],
+  });
+
+  test('non cerca più un foglio chiamato «Tutte le release»: legge i fogli che sono release dell\'app', async () => {
+    await mountAll(); await upload(realLikeFile()); expect(await screen.findByText('Anteprima Import Excel')).toBeInTheDocument(); expect(screen.queryByText(/non trovato nel file/)).toBeNull(); expect(screen.getByText(/Applica 4 righe/)).toBeInTheDocument();
+  });
+  test('l\'anteprima mostra foglio per foglio quante righe ha abbinato, e per quale release dell\'app', async () => {
+    await mountAll(); await upload(realLikeFile()); await screen.findByText('Anteprima Import Excel'); const lines = screen.getAllByTestId('sheet-line').map(line => line.textContent);
+    expect(lines).toHaveLength(4); expect(lines.find(l => l.startsWith('R.27_01'))).toContain('per la release «R.27.01»'); expect(lines.find(l => l.startsWith('R.27_01'))).toContain('1 riga'); expect(lines.find(l => l.startsWith('R.26.03_EXTRA'))).toContain('1 riga'); expect(lines.find(l => l.startsWith('R.26.03_EXTRA'))).not.toContain('per la release');
+  });
+  test('i fogli che non sono una release dell\'app non si importano e sono elencati con il consiglio', async () => {
+    await mountAll(); await upload(realLikeFile()); await screen.findByText('Anteprima Import Excel'); const note = screen.getByText(/Non importati, perché non sono una release che l’app conosce/);
+    ['R 26.07 _SAL', 'R 25.01 TEC', 'Release di Business', 'Riferimenti Estate 2026'].forEach(name => expect(note).toHaveTextContent(`«${name}»`)); expect(note).toHaveTextContent('«+ Nuova»');
+  });
+  test('un foglio con suffisso si abbina SOLO alla release con quel suffisso: R.26.03_EXTRA non finisce in R.26.03 e viceversa', async () => {
+    await mountAll(); await upload(realLikeFile()); await screen.findByText('Anteprima Import Excel'); const lines = screen.getAllByTestId('sheet-line');
+    const extra = lines.find(l => l.textContent.startsWith('R.26.03_EXTRA')); const base = lines.find(l => l.textContent.startsWith('R.26.03') && !l.textContent.startsWith('R.26.03_EXTRA'));
+    expect(extra).toHaveTextContent('1 riga'); expect(base).toHaveTextContent('1 riga'); expect(extra).not.toHaveTextContent('non trovat'); expect(base).not.toHaveTextContent('non trovat');       // 147000 (EXTRA) e 148000 (base) sono ognuno nella sua release
+  });
+  test('se due fogli equivalenti (R.26.05 e R.26_05) contengono la STESSA MEV, la riga si conta una volta sola: vale il primo', async () => {
+    await mountAll(); await upload(workbookFile({ 'R.26.05': [['GOTO', 'Requisito'], ['146023', 10]], 'R.26_05': [['GOTO', 'Requisito'], ['146023', 99]] }));
+    await screen.findByText('Anteprima Import Excel'); expect(screen.getByText(/Applica 1 righe/)).toBeInTheDocument(); expect(screen.getByText(/Requisito: 10/)).toBeInTheDocument(); expect(screen.queryByText(/Requisito: 99/)).toBeNull();
+  });
+  test('nell\'elenco delle righe da importare ogni riga dice a quale release dell\'app appartiene', async () => {
+    await mountAll(); await upload(workbookFile({ 'R.27_01': [['GOTO', 'Requisito'], ['145480', 80]], 'R.26_05': [['GOTO', 'Requisito'], ['146023', 100]] })); await screen.findByText('Anteprima Import Excel');
+    const lines = screen.getAllByText(/Requisito:/).map(el => el.closest('div').textContent); expect(lines.find(t => t.includes('Requisito: 80'))).toContain('R.27.01'); expect(lines.find(t => t.includes('Requisito: 100'))).toContain('R.26.05'); expect(lines.find(t => t.includes('Requisito: 80'))).not.toContain('R.27_01');
+  });
+  test('un GoTo scritto in un foglio di un\'altra release non si abbina alla MEV di quella release', async () => {
+    await mountAll(); await upload(workbookFile({ 'R.27_01': [['GOTO', 'Requisito'], ['146023', 90]] }));      // 146023 e' della R.26.05, non della R.27.01
+    expect(await screen.findByText('Anteprima Import Excel')).toBeInTheDocument(); expect(screen.getByText(/Applica 0 righe/)).toBeInTheDocument(); expect(screen.getByText(/146023 \(R\.27_01\)/)).toBeInTheDocument();
+  });
+  test('applicando e salvando, ogni riga va nella SUA release (quella della MEV), anche se il foglio la scriveva diversa', async () => {
+    await mountAll(); await upload(workbookFile({ 'R.27_01': [['GOTO', 'Requisito', 'Sviluppo'], ['145480', 80, 50]], 'R.26_05': [['GOTO', 'Requisito', 'Sviluppo'], ['146023', 100, 25]] }));
+    fireEvent.click(await screen.findByRole('button', { name: /Applica 2 righe/ })); expect(await screen.findByText(/Importate 2 righe/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Salva tutto/ })); await waitFor(() => expect(service_mocks.putReleaseProgress).toHaveBeenCalledTimes(2));
+    const saved = Object.fromEntries(service_mocks.putReleaseProgress.mock.calls.map(call => [call[1], Object.keys(call[2].rows)]));
+    expect(saved).toEqual({ 'R.27.01': ['201'], 'R.26.05': ['202'] });
+  });
+  test('nulla viene scritto prima di «Applica» e «Salva tutto»: annullando l\'anteprima non cambia niente', async () => {
+    await mountAll(); await upload(realLikeFile()); await screen.findByText('Anteprima Import Excel'); expect(service_mocks.putReleaseProgress).not.toHaveBeenCalled(); fireEvent.click(screen.getByRole('button', { name: 'Annulla' }));
+    await waitFor(() => expect(screen.queryByText('Anteprima Import Excel')).toBeNull()); expect(service_mocks.putReleaseProgress).not.toHaveBeenCalled();
+  });
+  test('se nel file non c\'è nessuna release dell\'app l\'errore lo dice, con le release dell\'app e i fogli del file', async () => {
+    await mountAll(); await upload(workbookFile({ 'Release di Business': [['x']], 'Riferimenti': [['x']] }));
+    const error = await screen.findByText(/nessun foglio che corrisponda a una release dell'app/, { exact: false }); expect(error.textContent).toContain("Release dell'app: R.26.03, R.26.03_EXTRA, R.26.05, R.27.01"); expect(error.textContent).toContain('Release di Business, Riferimenti');
+  });
+  test('un foglio senza la colonna GOTO/ID_MEV non blocca gli altri: è segnalato e il resto si importa', async () => {
+    await mountAll(); await upload(workbookFile({ 'R.27_01': [['GOTO', 'Requisito'], ['145480', 80]], 'R.26_05': [['Nome', 'Valore'], ['a', 1]] }));
+    expect(await screen.findByText('Anteprima Import Excel')).toBeInTheDocument(); expect(screen.getByRole('alert')).toHaveTextContent('«R.26_05»'); expect(screen.getByRole('alert')).toHaveTextContent('Colonna "GOTO" o "ID_MEV" non trovata'); expect(screen.getByText(/Applica 1 righe/)).toBeInTheDocument();
+  });
+  test('con UNA release selezionata il comportamento di prima non cambia: legge solo il suo foglio e non mostra l\'elenco foglio per foglio', async () => {
+    await mount('R.27.01'); await upload(workbookFile({ 'R.27_01': sheetRows, 'R.26_05': [['GOTO', 'Requisito'], ['146023', 1]] })); expect(await screen.findByText('Anteprima Import Excel')).toBeInTheDocument(); expect(screen.queryAllByTestId('sheet-line')).toHaveLength(0); expect(screen.getByText(/Applica 2 righe/)).toBeInTheDocument();
+  });
+});
