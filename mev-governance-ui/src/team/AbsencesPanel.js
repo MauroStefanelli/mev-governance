@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getAbsences, setAbsenceDay, setAbsenceRange, addTeamHoliday, deleteTeamHoliday, downloadAbsencesExcel } from '../services/mevService';
-import { PRESETS, MAX_MONTHS, MONTHS_IT, summarize, addMonths, monthsBetween, normalizePeriod, periodDates, currentMonth, days, kindOf, textColorFor, todayIn, isoDay } from './absenceModel';
+import { PRESETS, MAX_MONTHS, MONTHS_IT, summarize, canEditRow, hasEditableRows, MY_LINK_NOTE, addMonths, monthsBetween, normalizePeriod, periodDates, currentMonth, days, kindOf, textColorFor, todayIn, isoDay } from './absenceModel';
 import AbsenceImportDialog from './AbsenceImportDialog';
 import './absences.css';
 
@@ -80,7 +80,7 @@ function PeriodSummary({ months }) {
   </section>;
 }
 
-function MonthGrid({ month, data, canEdit, onCell, pending }) {
+function MonthGrid({ month, data, onCell, pending }) {
   const today = todayIn(month);
   const groups = useMemo(() => { const result = []; month.rows.forEach(row => { const label = row.ambito || 'Senza ambito'; const last = result[result.length - 1]; if (last && last.label === label) last.rows.push(row); else result.push({ label, rows: [row] }); }); return result; }, [month]);
   return <section className="abs-month" id={monthId(month)} tabIndex={-1} aria-label={month.label}>
@@ -103,7 +103,7 @@ function MonthGrid({ month, data, canEdit, onCell, pending }) {
               const style = kind ? { background: `#${kind.color}`, color: textColorFor(kind.color) } : undefined;
               const label = `${row.name}, ${longDay(month, d.day)}${kind ? `: ${kind.label}` : d.holiday ? `: ${d.holiday}` : off ? ': non lavorativo' : ''}`;
               const classes = `abs-c${off ? (d.holiday ? ' is-holiday' : ' is-weekend') : ''}${kind ? ' has-kind' : ''}${pending === key ? ' is-pending' : ''}`;
-              if (!canEdit || off) return <td key={d.day} className={classes} style={style} title={label}>{kind ? kind.code : d.holiday ? 'F' : ''}{kind || d.holiday ? <span className="abs-sr">{label}</span> : null}</td>;
+              if (!canEditRow(data, row.memberId) || off) return <td key={d.day} className={classes} style={style} title={label}>{kind ? kind.code : d.holiday ? 'F' : ''}{kind || d.holiday ? <span className="abs-sr">{label}</span> : null}</td>;
               return <td key={d.day} className={classes} style={style}><button type="button" aria-label={label} title={label} disabled={!!pending} onClick={() => onCell(row, month, d.day, code)}>{kind ? kind.code : ''}</button></td>;
             })}
             <td className="abs-t">{days(row.totals.ferie)}</td><td className="abs-t">{days(row.totals.recuperi)}</td><td className="abs-t">{days(row.totals.patrono)}</td><td className="abs-t is-strong">{days(row.totals.assenze)}</td><td className="abs-t is-strong">{days(row.totals.available, { dash: false })}</td>
@@ -159,8 +159,11 @@ export default function AbsencesPanel({ ambienteId, members, onUnauthorized }) {
     setBusy('');
   };
 
-  const peopleForRange = useMemo(() => (members || []).map(m => ({ memberId: m.id, name: m.risorsa })).sort((a, b) => a.name.localeCompare(b.name, 'it')), [members]);
-  const canEdit = !!data?.canEdit;
+  // Chi puo' modificare solo la propria riga trova nel periodo soltanto se stesso; Admin e SuperAdmin tutte le risorse.
+  const peopleForRange = useMemo(() => (members || []).filter(m => canEditRow(data, m.id)).map(m => ({ memberId: m.id, name: m.risorsa })).sort((a, b) => a.name.localeCompare(b.name, 'it')), [members, data]);
+  const canEdit = !!data?.canEdit;                       // Admin e SuperAdmin: tutte le righe e tutti gli strumenti
+  const canPaint = hasEditableRows(data);                // anche chi puo' modificare solo la propria riga ha bisogno della legenda con il tipo da inserire
+  const myNote = !canEdit && data?.me && data.me.status !== 'ok' ? MY_LINK_NOTE[data.me.status] : '';
   const brushKind = brush === ERASER ? null : kindOf(data?.kinds, brush);
 
   return <div className="abs">
@@ -170,8 +173,8 @@ export default function AbsencesPanel({ ambienteId, members, onUnauthorized }) {
       </div>
       <div className="abs-nav"><button type="button" className="abs-btn" aria-label="Periodo precedente" onClick={() => shift(-1)}>‹</button><PeriodPicker from={period.from} to={period.to} onChange={change} /><button type="button" className="abs-btn" aria-label="Periodo successivo" onClick={() => shift(1)}>›</button></div>
       <div className="abs-tools">
-        {canEdit && <><button type="button" className="abs-btn" onClick={() => setDialog('range')} disabled={!peopleForRange.length}>＋ Inserisci un periodo</button>
-          <button type="button" className="abs-btn" onClick={() => setDialog('import')}>⬆ Importa dal file Ferie</button></>}
+        {canPaint && <button type="button" className="abs-btn" onClick={() => setDialog('range')} disabled={!peopleForRange.length}>＋ Inserisci un periodo</button>}
+        {canEdit && <button type="button" className="abs-btn" onClick={() => setDialog('import')}>⬆ Importa dal file Ferie</button>}
         <button type="button" className="abs-btn" onClick={() => setDialog('holidays')}>Festività</button>
         <button type="button" className="abs-btn abs-export" onClick={exportExcel} disabled={!!busy || !data}>{busy === 'excel' ? 'Preparo…' : '⬇ Excel'}</button>
         <button type="button" className="abs-btn abs-export" onClick={exportPdf} disabled={!!busy || !data}>{busy === 'pdf' ? 'Preparo…' : '⬇ PDF'}</button>
@@ -182,18 +185,20 @@ export default function AbsencesPanel({ ambienteId, members, onUnauthorized }) {
     {message && <p role="status" className="abs-ok">{message}</p>}
 
     {data && <div className="abs-legend" aria-label="Legenda e pennello">
-      <span className="abs-legend-title">{canEdit ? 'Cosa inserisco con un clic' : 'Legenda'}</span>
-      {data.kinds.map(k => canEdit
+      <span className="abs-legend-title">{canPaint ? 'Cosa inserisco con un clic' : 'Legenda'}</span>
+      {data.kinds.map(k => canPaint
         ? <button key={k.code} type="button" className={`abs-kind${brush === k.code ? ' is-on' : ''}`} aria-pressed={brush === k.code} onClick={() => setBrush(k.code)}><i style={{ background: `#${k.color}`, color: textColorFor(k.color) }}>{k.code}</i>{k.label}</button>
         : <span key={k.code} className="abs-kind is-static"><i style={{ background: `#${k.color}`, color: textColorFor(k.color) }}>{k.code}</i>{k.label}</span>)}
-      {canEdit && <button type="button" className={`abs-kind${brush === ERASER ? ' is-on' : ''}`} aria-pressed={brush === ERASER} onClick={() => setBrush(ERASER)}><i className="abs-eraser">⌫</i>Gomma</button>}
+      {canPaint && <button type="button" className={`abs-kind${brush === ERASER ? ' is-on' : ''}`} aria-pressed={brush === ERASER} onClick={() => setBrush(ERASER)}><i className="abs-eraser">⌫</i>Gomma</button>}
       <span className="abs-kind is-static"><i className="abs-holi">F</i>Festività</span><span className="abs-kind is-static"><i className="abs-wk" />Fine settimana</span>
-      {canEdit && <span className="abs-hint" role="note">{brushKind ? `Un clic su un giorno inserisce «${brushKind.label}»; un secondo clic sullo stesso tipo lo toglie.` : 'Un clic su un giorno toglie l’assenza.'} Mattina e pomeriggio contano mezza giornata.</span>}
+      {canPaint && <span className="abs-hint" role="note">{brushKind ? `Un clic su un giorno inserisce «${brushKind.label}»; un secondo clic sullo stesso tipo lo toglie.` : 'Un clic su un giorno toglie l’assenza.'} Mattina e pomeriggio contano mezza giornata.</span>}
     </div>}
 
+    {data && !canEdit && data.me?.status === 'ok' && <p role="status" className="abs-ok abs-mine">Sei <b>{data.me.name}</b>: puoi inserire e togliere le tue ferie e i tuoi permessi nella tua riga. Le altre righe sono in sola lettura.</p>}
+    {myNote && <p role="note" className="abs-note abs-mine">{myNote}</p>}
     {loading && !data && <p className="abs-muted" role="status">Caricamento ferie e permessi…</p>}
     {data && data.months.length > 1 && <PeriodSummary months={data.months} />}
-    {data && data.months.map(month => <MonthGrid key={`${month.year}-${month.month}`} month={month} data={data} canEdit={canEdit} onCell={onCell} pending={pending} />)}
+    {data && data.months.map(month => <MonthGrid key={`${month.year}-${month.month}`} month={month} data={data} onCell={onCell} pending={pending} />)}
     {data && <p className="abs-muted abs-foot">I totali contano solo i giorni lavorativi: un’assenza scritta su un sabato, una domenica o una festività non toglie nulla. Periodo massimo {MAX_MONTHS} mesi.</p>}
 
     {dialog === 'range' && data && <RangeDialog data={data} members={peopleForRange} busy={busy === 'range'} onClose={() => setDialog(null)} onApply={applyRange} />}

@@ -23,6 +23,20 @@ public class TeamAbsencesController : BaseController
     static bool TryDay(string? text, out DateOnly day) => DateOnly.TryParseExact((text ?? "").Trim(), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out day);
     static bool Allowed(string? kind) => string.IsNullOrWhiteSpace(kind) || AbsenceCalendar.Find(kind) != null;
     string Who => User.Identity?.Name ?? "";
+    bool IsAdmin => User.IsInRole("Admin") || User.IsInRole("SuperAdmin");
+
+    /// <summary>La risorsa del Team collegata a chi sta guardando: quella che ha la SUA stessa email (quella dell'account). Un'email scritta su due risorse non si indovina: nessuna delle due.</summary>
+    public record Link(int? MemberId, string? MemberName, string Status);   // Status: ok | no-account-email | no-match | ambiguous | no-user
+    Link MyLink(int environment)
+    {
+        if (!int.TryParse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, out var userId)) return new(null, null, "no-user");
+        var email = AbsenceCalendar.NormalizeEmail(_db.Users.Where(u => u.Id == userId).Select(u => u.Email).FirstOrDefault());
+        if (email == null) return new(null, null, "no-account-email");
+        var matches = _db.TeamMembers.Where(t => t.AmbienteId == environment && t.Email != null).AsEnumerable().Where(t => AbsenceCalendar.NormalizeEmail(t.Email) == email).ToList();
+        return matches.Count == 1 ? new(matches[0].Id, matches[0].Risorsa, "ok") : new(null, null, matches.Count == 0 ? "no-match" : "ambiguous");
+    }
+    /// <summary>Admin e SuperAdmin modificano le assenze di tutti; gli altri solo quelle della risorsa con la propria email.</summary>
+    bool MayEdit(int environment, int memberId) => IsAdmin || MyLink(environment).MemberId == memberId;
 
     // ── GET api/team/absences?from=2026-01-01&to=2026-06-30 ──────────────────
     [HttpGet]
@@ -48,7 +62,8 @@ public class TeamAbsencesController : BaseController
             kinds = AbsenceCalendar.Kinds.Select(k => new { code = k.Code, label = k.Label, weight = k.Weight, group = k.Group, color = k.Color }),
             months = AbsenceReport.Build(first, last, members, absences, holidays),
             customHolidays = holidays.Select(h => new { id = h.Id, day = h.Day.ToString("yyyy-MM-dd"), name = h.Name }),
-            canEdit = User.IsInRole("Admin") || User.IsInRole("SuperAdmin"),
+            canEdit = IsAdmin,
+            me = MyLink(environment) is var link ? new { memberId = link.MemberId, name = link.MemberName, status = link.Status } : null,
         };
     }
 
@@ -149,10 +164,10 @@ public class TeamAbsencesController : BaseController
 
     // ── PUT api/team/absences/day: imposta (o toglie, con Kind vuoto) un giorno di una risorsa ──
     [HttpPut("day")]
-    [Authorize(Policy = "AdminOrSuper")]
     public IActionResult SetDay([FromBody] SetRequest request)
     {
         var environment = GetAmbienteId();
+        if (!MayEdit(environment, request.MemberId)) return StatusCode(403, new { message = "Puoi modificare solo le tue ferie e i tuoi permessi: la tua email deve essere uguale a quella della risorsa." });
         if (!TryDay(request.Day, out var day)) return BadRequest(new { message = "Data non valida." });
         if (!Allowed(request.Kind)) return BadRequest(new { message = "Tipo di assenza non valido." });
         if (!_db.TeamMembers.Any(t => t.Id == request.MemberId && t.AmbienteId == environment)) return NotFound(new { message = "Risorsa non trovata in questo contratto." });
@@ -164,10 +179,10 @@ public class TeamAbsencesController : BaseController
 
     // ── PUT api/team/absences/range: stesso tipo su piu' giorni lavorativi (ferie dal … al …) ──
     [HttpPut("range")]
-    [Authorize(Policy = "AdminOrSuper")]
     public IActionResult SetRange([FromBody] RangeRequest request)
     {
         var environment = GetAmbienteId();
+        if (!MayEdit(environment, request.MemberId)) return StatusCode(403, new { message = "Puoi modificare solo le tue ferie e i tuoi permessi: la tua email deve essere uguale a quella della risorsa." });
         if (!TryDay(request.From, out var from) || !TryDay(request.To, out var to)) return BadRequest(new { message = "Date non valide." });
         if (to < from) return BadRequest(new { message = "La data di fine è prima di quella di inizio." });
         if (to.DayNumber - from.DayNumber > 366) return BadRequest(new { message = "Il periodo può durare al massimo un anno." });

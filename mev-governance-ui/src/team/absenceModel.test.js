@@ -1,4 +1,4 @@
-import { PRESETS, addMonths, monthsBetween, normalizePeriod, periodDates, days, kindOf, textColorFor, summarize, fileStem, todayIn, MAX_MONTHS, isoDay } from './absenceModel';
+import { canEditRow, hasEditableRows, MY_LINK_NOTE, PRESETS, addMonths, monthsBetween, normalizePeriod, periodDates, days, kindOf, textColorFor, summarize, fileStem, todayIn, MAX_MONTHS, isoDay } from './absenceModel';
 
 const NOW = new Date(2026, 10, 18);                                  // 18 novembre 2026
 describe('periodo', () => {
@@ -35,4 +35,14 @@ describe('riepilogo del periodo', () => {
   test('somma i mesi per persona senza ricalcolare i giorni', () => { const sum = summarize(months); const zeta = sum.find(p => p.memberId === 1); expect(zeta.assenze).toBe(6); expect(zeta.ferie).toBe(5); expect(zeta.patrono).toBe(1); expect(zeta.perMonth['2026-1']).toBe(2); expect(zeta.perMonth['2026-2']).toBe(4); });
   test('ordina per ambito poi per nome, e chi non ha ambito va in fondo', () => { const sum = summarize([{ year: 2026, month: 1, rows: [row(3, 'Mario', null, 1), row(1, 'Zeta', 'B', 1), row(2, 'Anna', 'A', 1)] }]); expect(sum.map(p => p.name)).toEqual(['Anna', 'Zeta', 'Mario']); });
   test('una persona presente in un solo mese ha il totale di quel mese; dati mancanti non rompono', () => { expect(summarize(months).find(p => p.memberId === 2).assenze).toBe(2.5); expect(summarize(undefined)).toEqual([]); expect(summarize([{ year: 2026, month: 1 }])).toEqual([]); });
+});
+
+describe('chi può modificare cosa', () => {
+  const admin = { canEdit: true, me: { status: 'no-match' } }; const mine = { canEdit: false, me: { status: 'ok', memberId: 4 } };
+  test('un amministratore modifica tutte le righe', () => { expect(canEditRow(admin, 4)).toBe(true); expect(canEditRow(admin, 99)).toBe(true); expect(hasEditableRows(admin)).toBe(true); });
+  test('chi ha una risorsa con la sua email modifica solo quella', () => { expect(canEditRow(mine, 4)).toBe(true); expect(canEditRow(mine, 5)).toBe(false); expect(hasEditableRows(mine)).toBe(true); });
+  test('senza collegamento nessuna riga è modificabile, qualunque sia il motivo', () => {
+    ['no-account-email', 'no-match', 'ambiguous', 'no-user'].forEach(status => { const data = { canEdit: false, me: { status, memberId: null } }; expect(canEditRow(data, 4)).toBe(false); expect(canEditRow(data, null)).toBe(false); expect(hasEditableRows(data)).toBe(false); expect(MY_LINK_NOTE[status].length).toBeGreaterThan(30); });
+  });
+  test('uno stato «ok» senza id non abilita nulla, e dati mancanti non rompono', () => { expect(canEditRow({ canEdit: false, me: { status: 'ok', memberId: null } }, null)).toBe(false); expect(canEditRow(undefined, 1)).toBe(false); expect(canEditRow({}, 1)).toBe(false); expect(hasEditableRows(null)).toBe(false); });
 });

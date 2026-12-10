@@ -62,7 +62,7 @@ public class TeamController : BaseController
         item.Adrc             = req.Adrc;
         item.Cor              = req.Cor;
         item.CorpId           = req.CorpId;
-        item.Email            = req.Email;
+        item.Email            = StoredEmail(req.Email);
         item.DataIngresso     = req.DataIngresso;
         item.DataUscita       = req.DataUscita;
         item.PercImpegno      = req.PercImpegno ?? 100;
@@ -116,6 +116,8 @@ public class TeamController : BaseController
     }
 
     // ── Helper ────────────────────────────────────────────────────────────────
+    // L'email si salva pulita (minuscola, senza spazi). Se quello che c'e' scritto non e' un indirizzo, resta com'e' (solo senza spazi ai bordi): non si cancella un dato.
+    private static string? StoredEmail(string? value) => Services.AbsenceCalendar.NormalizeEmail(value) ?? (string.IsNullOrWhiteSpace(value) ? null : value.Trim());
     private static TeamMember MapFromRequest(TeamMemberRequest req, int ambienteId) => new()
     {
         AmbienteId       = ambienteId,
@@ -131,7 +133,7 @@ public class TeamController : BaseController
         Adrc             = req.Adrc,
         Cor              = req.Cor,
         CorpId           = req.CorpId,
-        Email            = req.Email,
+        Email            = StoredEmail(req.Email),
         DataIngresso     = req.DataIngresso,
         DataUscita       = req.DataUscita,
         PercImpegno      = req.PercImpegno ?? 100,

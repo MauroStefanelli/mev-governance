@@ -39,8 +39,17 @@ export const textColorFor = hex => { const value = String(hex || 'FFFFFF').repla
 // Il nome del file che si scarica, con il periodo.
 export const fileStem = (from, to) => `Ferie e permessi ${from.slice(0, 7).replace('-', '')}-${to.slice(0, 7).replace('-', '')}`;
 
-// Chi puo' modificare: lo dice il server (canEdit). Qui non si indovina dal ruolo.
+// Chi puo' modificare: lo dice il server. Admin e SuperAdmin (canEdit) tutte le righe; gli altri solo quella della risorsa con la loro email (me.memberId).
 export const canEditFrom = data => !!data?.canEdit;
+export const canEditRow = (data, memberId) => !!data?.canEdit || (data?.me?.status === 'ok' && data.me.memberId != null && data.me.memberId === memberId);
+export const hasEditableRows = data => !!data?.canEdit || data?.me?.status === 'ok';
+// Perche' un utente non Admin non puo' modificare niente: il motivo si dice, non si lascia la griglia muta.
+export const MY_LINK_NOTE = {
+  'no-account-email': 'Il tuo account non ha un’email: chiedi a un amministratore di inserirla in Gestione Utenti, e potrai modificare le tue ferie e i tuoi permessi.',
+  'no-match': 'Non trovo una risorsa del Team con la tua stessa email, quindi puoi solo consultare il calendario. Se ti aspetti di modificare le tue ferie, chiedi a un amministratore di controllare l’email nella tua scheda del Team.',
+  'ambiguous': 'La tua email è scritta su più di una risorsa del Team: non so quale sia la tua. Chiedi a un amministratore di correggerla.',
+  'no-user': 'Non riesco a riconoscere il tuo account: esci e rientra.',
+};
 
 // Il mese corrente nel periodo: serve a evidenziare «oggi».
 export const todayIn = (month, now = new Date()) => (month.year === now.getFullYear() && month.month === now.getMonth() + 1 ? now.getDate() : null);

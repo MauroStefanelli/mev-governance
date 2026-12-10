@@ -3,6 +3,7 @@ using System.Text.Json;
 using ClosedXML.Excel;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using MevGovernanceBackend.Controllers;
 using MevGovernanceBackend.Data;
 using MevGovernanceBackend.Models;
@@ -74,9 +75,9 @@ public static class AbsenceRegression
         check(admin.SetDay(new(anna.Id, "2026-01-10", "X")) is BadRequestObjectResult && admin.SetDay(new(anna.Id, "2026-01-06", "X")) is BadRequestObjectResult, "non si scrive su un sabato (10/1) ne' sull'Epifania (6/1)");
         check(admin.SetDay(new(anna.Id, "2026-01-14", "Z")) is BadRequestObjectResult && admin.SetDay(new(anna.Id, "14/01/2026", "X")) is BadRequestObjectResult, "tipo sconosciuto o data in formato sbagliato: rifiutati");
         check(admin.SetDay(new(foreign.Id, "2026-01-14", "X")) is NotFoundObjectResult && admin.SetDay(new(99999, "2026-01-14", "X")) is NotFoundObjectResult, "una risorsa di un altro contratto o inesistente non si tocca");
-        foreach (var role in new[] { "Editor", "Developer", "Bid Manager", "Client" }) check(typeof(TeamAbsencesController).GetMethod("SetDay")!.GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute), true).Cast<Microsoft.AspNetCore.Authorization.AuthorizeAttribute>().Any(a => a.Policy == "AdminOrSuper") && role != "Admin", $"{role}: la scrittura richiede la policy AdminOrSuper");
-        foreach (var method in new[] { "SetDay", "SetRange", "AddHoliday", "DeleteHoliday", "ImportPreview", "ImportApply" })
+        foreach (var method in new[] { "AddHoliday", "DeleteHoliday", "ImportPreview", "ImportApply" })
             check(typeof(TeamAbsencesController).GetMethod(method)!.GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute), true).Cast<Microsoft.AspNetCore.Authorization.AuthorizeAttribute>().Any(a => a.Policy == "AdminOrSuper"), $"{method} e' riservato ad Admin e SuperAdmin");
+        foreach (var method in new[] { "SetDay", "SetRange" }) check(!typeof(TeamAbsencesController).GetMethod(method)!.GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute), true).Cast<Microsoft.AspNetCore.Authorization.AuthorizeAttribute>().Any(a => a.Policy == "AdminOrSuper"), $"{method}: non e' piu' solo per gli amministratori, ma controlla CHI e' la risorsa (vedi sotto)");
         check(!typeof(TeamAbsencesController).GetMethod("Get")!.GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute), true).Any() && typeof(TeamAbsencesController).GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute), true).Any(), "leggere (e scaricare l'Excel) basta essere autenticati: lo vedono tutti quelli che vedono la pagina");
 
         // periodo
@@ -136,8 +137,92 @@ public static class AbsenceRegression
         }
         check(admin.Export("2026-02-01", "2026-01-01") is BadRequestObjectResult && As("Client", environment.Id).Export("2026-01-01", "2026-01-31") is FileContentResult, "periodo al contrario rifiutato; anche un utente in sola lettura scarica l'Excel");
 
+        // ---------- ogni utente modifica le SUE ferie, riconosciuto dall'email ----------
+        await OwnLeaveChecks(db, check, environment, other);
+
         // ---------- import dal file ----------
         await ImportChecks(db, check, environment, other);
+    }
+
+    static async Task OwnLeaveChecks(AppDbContext db, Action<bool, string> check, Ambiente environment, Ambiente other)
+    {
+        // la funzione che pulisce l'email: quella di Excel arriva con spazi, maiuscole e a volte un punto o un mailto:
+        check(AbsenceCalendar.NormalizeEmail("  Mauro.Stefanelli@Capgemini.com ") == "mauro.stefanelli@capgemini.com", "l'email si confronta senza spazi e senza maiuscole");
+        check(AbsenceCalendar.NormalizeEmail("stefano.falo@capgemini.com\u00A0") == "stefano.falo@capgemini.com" && AbsenceCalendar.NormalizeEmail("mailto:a.b@c.it") == "a.b@c.it" && AbsenceCalendar.NormalizeEmail("a.b@c.it;") == "a.b@c.it", "anche lo spazio «strano» di Excel, un mailto: e un punto e virgola finale non contano");
+        check(AbsenceCalendar.NormalizeEmail("\u00A0\u200Bstefano.falo@capgemini.com\u00A0 ") == "stefano.falo@capgemini.com" && AbsenceCalendar.NormalizeEmail("stefano\u200B.falo@capgemini.com") == "stefano.falo@capgemini.com", "uno spazio invisibile (non separabile, di larghezza zero) davanti o DENTRO l'indirizzo non lo rompe");
+        check(AbsenceCalendar.NormalizeEmail("non un indirizzo") == null && AbsenceCalendar.NormalizeEmail("a@b@c.it") == null && AbsenceCalendar.NormalizeEmail("@c.it") == null && AbsenceCalendar.NormalizeEmail("a@") == null && AbsenceCalendar.NormalizeEmail("") == null && AbsenceCalendar.NormalizeEmail(null) == null, "una stringa che non e' un indirizzo non e' un'email: non si abbina a nessuno");
+
+        var anna = new TeamMember { AmbienteId = environment.Id, Risorsa = "Anna Rossi", Ambito = "Collaudo", Email = "anna.rossi@capgemini.com" };
+        var luca = new TeamMember { AmbienteId = environment.Id, Risorsa = "Luca Verdi", Ambito = "Collaudo", Email = "luca.verdi@capgemini.com" };
+        var senza = new TeamMember { AmbienteId = environment.Id, Risorsa = "Senza Email", Ambito = "Collaudo" };
+        var doppia1 = new TeamMember { AmbienteId = environment.Id, Risorsa = "Doppia Uno", Email = "doppia@capgemini.com" }; var doppia2 = new TeamMember { AmbienteId = environment.Id, Risorsa = "Doppia Due", Email = "DOPPIA@capgemini.com " };
+        var altroContratto = new TeamMember { AmbienteId = other.Id, Risorsa = "Anna Rossi Altrove", Email = "anna.rossi@capgemini.com" };
+        db.TeamMembers.AddRange(anna, luca, senza, doppia1, doppia2, altroContratto);
+        AppUser Account(string name, string role, string email) { var user = new AppUser { Username = name, FullName = name, Email = email, Role = role, PasswordHash = "x", IsActive = true }; db.Users.Add(user); db.SaveChanges(); return user; }
+        var annaUser = Account("anna.u", "Editor", " Anna.Rossi@Capgemini.com "); var lucaUser = Account("luca.u", "Client", "luca.verdi@capgemini.com"); var noEmail = Account("niente.u", "Developer", ""); var stranger = Account("estraneo.u", "Editor", "estraneo@capgemini.com");
+        var doppiaUser = Account("doppia.u", "Editor", "doppia@capgemini.com"); var adminUser = Account("admin.u", "Admin", "altra@capgemini.com");
+        TeamAbsencesController As(AppUser user, string role, int env) => new(db) { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()), new Claim(ClaimTypes.Name, user.Username), new Claim(ClaimTypes.Role, role), new Claim("ambienteId", env.ToString()) }, "test")) } } };
+        var day = "2026-09-14"; bool Has(int memberId) => db.TeamAbsences.AsNoTracking().Any(a => a.TeamMemberId == memberId && a.Day == D(2026, 9, 14));
+
+        // ---- la propria riga ----
+        var mine = As(annaUser, "Editor", environment.Id);
+        check(mine.SetDay(new(anna.Id, day, "X")) is OkObjectResult && Has(anna.Id), "un Editor con la stessa email della risorsa (anche scritta con maiuscole e spazi) inserisce le SUE ferie");
+        check(db.TeamAbsences.AsNoTracking().First(a => a.TeamMemberId == anna.Id && a.Day == D(2026, 9, 14)).UpdatedBy == "anna.u", "resta scritto chi ha inserito");
+        check(mine.SetDay(new(anna.Id, day, null)) is OkObjectResult && !Has(anna.Id), "e le toglie");
+        var range = J(mine.SetRange(new(anna.Id, "2026-09-14", "2026-09-18", "X", null)));
+        check(range.GetProperty("set").GetInt32() == 5 && db.TeamAbsences.Count(a => a.TeamMemberId == anna.Id && a.Day >= D(2026, 9, 14) && a.Day <= D(2026, 9, 18)) == 5, "inserisce anche un periodo di ferie per se stessa");
+
+        // ---- le righe degli altri ----
+        check(mine.SetDay(new(luca.Id, day, "X")) is ObjectResult { StatusCode: 403 } && !Has(luca.Id), "non puo' inserire le ferie di un collega");
+        check(mine.SetRange(new(luca.Id, "2026-09-14", "2026-09-18", "X", null)) is ObjectResult { StatusCode: 403 } && !db.TeamAbsences.Any(a => a.TeamMemberId == luca.Id), "ne' un periodo di un collega");
+        check(mine.SetDay(new(senza.Id, day, "X")) is ObjectResult { StatusCode: 403 } && !Has(senza.Id), "ne' di una risorsa senza email");
+        db.TeamAbsences.Add(new TeamAbsence { AmbienteId = environment.Id, TeamMemberId = luca.Id, Day = D(2026, 9, 21), Kind = "X" }); db.SaveChanges();
+        check(mine.SetDay(new(luca.Id, "2026-09-21", null)) is ObjectResult { StatusCode: 403 } && db.TeamAbsences.Any(a => a.TeamMemberId == luca.Id && a.Day == D(2026, 9, 21)), "ne' togliere quelle di un collega");
+        check(mine.SetRange(new(luca.Id, "2026-09-21", "2026-09-21", null, null)) is ObjectResult { StatusCode: 403 } && db.TeamAbsences.Any(a => a.TeamMemberId == luca.Id && a.Day == D(2026, 9, 21)), "(nemmeno con «togli il periodo»)");
+        check(mine.SetDay(new(altroContratto.Id, day, "X")) is ObjectResult { StatusCode: 403 } && !db.TeamAbsences.Any(a => a.TeamMemberId == altroContratto.Id), "la risorsa con la stessa email in un ALTRO contratto non si tocca");
+
+        // ---- il Client (cliente) con la propria email ----
+        check(As(lucaUser, "Client", environment.Id).SetDay(new(luca.Id, "2026-09-22", "P")) is OkObjectResult && db.TeamAbsences.Any(a => a.TeamMemberId == luca.Id && a.Day == D(2026, 9, 22) && a.Kind == "P"), "un utente Client modifica le proprie ferie, come scelto");
+        check(As(lucaUser, "Client", environment.Id).SetDay(new(anna.Id, "2026-09-22", "P")) is ObjectResult { StatusCode: 403 }, "ma non quelle degli altri");
+
+        // ---- chi non puo' ----
+        check(As(noEmail, "Developer", environment.Id).SetDay(new(anna.Id, day, "X")) is ObjectResult { StatusCode: 403 } && As(stranger, "Editor", environment.Id).SetDay(new(anna.Id, day, "X")) is ObjectResult { StatusCode: 403 }, "un account senza email, o con un'email che nessuna risorsa ha, non modifica nulla");
+        check(As(doppiaUser, "Editor", environment.Id).SetDay(new(doppia1.Id, day, "X")) is ObjectResult { StatusCode: 403 } && As(doppiaUser, "Editor", environment.Id).SetDay(new(doppia2.Id, day, "X")) is ObjectResult { StatusCode: 403 }, "se la stessa email e' su DUE risorse non si indovina: nessuna delle due");
+
+        // ---- Admin ----
+        check(As(adminUser, "Admin", environment.Id).SetDay(new(luca.Id, day, "X")) is OkObjectResult && Has(luca.Id), "Admin continua a modificare tutti, anche con un'altra email");
+        check(As(adminUser, "SuperAdmin", environment.Id).SetDay(new(senza.Id, day, "X")) is OkObjectResult, "SuperAdmin anche le risorse senza email");
+
+        // ---- cosa dice il calendario a chi lo apre ----
+        JsonElement Me(TeamAbsencesController c) => J(c.Get("2026-09-01", "2026-09-30")).GetProperty("me");
+        check(Me(mine).GetProperty("status").GetString() == "ok" && Me(mine).GetProperty("memberId").GetInt32() == anna.Id && Me(mine).GetProperty("name").GetString() == "Anna Rossi" && !J(mine.Get("2026-09-01", "2026-09-30")).GetProperty("canEdit").GetBoolean(), "il calendario dice chi sei (Anna Rossi) e che non sei amministratore");
+        check(Me(As(noEmail, "Developer", environment.Id)).GetProperty("status").GetString() == "no-account-email" && Me(As(stranger, "Editor", environment.Id)).GetProperty("status").GetString() == "no-match" && Me(As(doppiaUser, "Editor", environment.Id)).GetProperty("status").GetString() == "ambiguous", "e il motivo per cui non puoi modificare: account senza email, nessuna risorsa con la tua email, email doppia");
+        var ghost = new TeamAbsencesController(db) { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(ClaimTypes.Role, "Editor"), new Claim("ambienteId", environment.Id.ToString()) }, "test")) } } };
+        db.TeamAbsences.RemoveRange(db.TeamAbsences.Where(a => a.TeamMemberId == anna.Id)); db.SaveChanges(); db.ChangeTracker.Clear();      // il giorno parte vuoto: cosi' si vede se il fantasma scrive
+        check(Me(ghost).GetProperty("status").GetString() == "no-user" && ghost.SetDay(new(anna.Id, day, "X")) is ObjectResult { StatusCode: 403 } && !Has(anna.Id), "un token senza identita' non e' nessuno: legge, ma non modifica niente");
+        var removed = As(new AppUser { Id = 9999 }, "Editor", environment.Id);
+        check(Me(removed).GetProperty("status").GetString() == "no-account-email" && removed.SetDay(new(anna.Id, day, "X")) is ObjectResult { StatusCode: 403 }, "un account non piu' presente nel database non modifica niente");
+        check(J(As(adminUser, "Admin", environment.Id).Get("2026-09-01", "2026-09-30")).GetProperty("canEdit").GetBoolean(), "Admin ha canEdit");
+        check(As(stranger, "Editor", environment.Id).Get("2026-09-01", "2026-09-30") is OkObjectResult && As(stranger, "Editor", environment.Id).Export("2026-09-01", "2026-09-30") is FileContentResult, "chi non puo' modificare legge comunque il calendario e scarica l'Excel");
+
+        // ---- il resto resta agli amministratori ----
+        foreach (var method in new[] { "AddHoliday", "DeleteHoliday", "ImportPreview", "ImportApply" })
+            check(typeof(TeamAbsencesController).GetMethod(method)!.GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute), true).Cast<Microsoft.AspNetCore.Authorization.AuthorizeAttribute>().Any(a => a.Policy == "AdminOrSuper"), $"{method} resta riservato ad Admin e SuperAdmin");
+
+        // ---- l'email arriva dal file e si salva pulita ----
+        var team = new TeamController(db) { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(ClaimTypes.Role, "Admin"), new Claim("ambienteId", other.Id.ToString()) }, "test")) } } };
+        team.Import(new() { new TeamMemberRequest { Risorsa = "Prima Persona", Email = "  Prima.Persona@Capgemini.com\u00A0" }, new TeamMemberRequest { Risorsa = "Seconda Persona", Email = "" }, new TeamMemberRequest { Risorsa = "Terza Persona", Email = "da definire" } });
+        var stored = db.TeamMembers.AsNoTracking().Where(m => m.AmbienteId == other.Id).ToDictionary(m => m.Risorsa, m => m.Email);
+        check(stored["Prima Persona"] == "prima.persona@capgemini.com", "l'email importata dall'Excel si salva senza spazi e in minuscolo");
+        check(stored["Seconda Persona"] == null, "una cella email vuota resta senza email");
+        check(stored["Terza Persona"] == "da definire", "un testo che non e' un'email non si cancella (ma non abbina nessuno)");
+        team.Import(new() { new TeamMemberRequest { Risorsa = "Prima Persona", Email = "nuova.email@capgemini.com" } });
+        check(db.TeamMembers.AsNoTracking().Single(m => m.AmbienteId == other.Id).Email == "nuova.email@capgemini.com", "reimportando il file l'email di chi c'era si aggiorna");
+        var edit = team.Update(db.TeamMembers.AsNoTracking().Single(m => m.AmbienteId == other.Id).Id, new TeamMemberRequest { Risorsa = "Prima Persona", Email = " NUOVA.Email@Capgemini.com " });
+        check(db.TeamMembers.AsNoTracking().Single(m => m.AmbienteId == other.Id).Email == "nuova.email@capgemini.com", "anche dalla scheda di modifica l'email si salva pulita");
+
+        // pulizia: i dati di questo blocco non devono finire nei controlli che seguono
+        db.TeamAbsences.RemoveRange(db.TeamAbsences.Where(a => a.AmbienteId == environment.Id)); db.TeamMembers.RemoveRange(db.TeamMembers.Where(m => m.AmbienteId == environment.Id || m.AmbienteId == other.Id)); db.Users.RemoveRange(db.Users.Where(u => u.Username.EndsWith(".u"))); db.SaveChanges(); db.ChangeTracker.Clear();
     }
 
     static async Task ImportChecks(AppDbContext db, Action<bool, string> check, Ambiente environment, Ambiente other)

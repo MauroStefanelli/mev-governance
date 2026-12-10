@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent, within, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, within, waitFor, cleanup } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import AbsencesPanel from './AbsencesPanel';
 import * as service from '../services/mevService';
@@ -11,7 +11,7 @@ import { downloadAbsencesPdf } from './absencePdf';
 const kinds = [{ code: 'X', label: 'Giorno intero', weight: 1, group: 'ferie', color: '92D050' }, { code: 'M', label: 'Mattina', weight: 0.5, group: 'ferie', color: 'FFE699' }, { code: 'P', label: 'Pomeriggio', weight: 0.5, group: 'ferie', color: '9DC3E6' }, { code: 'RP', label: 'Recupero PIP', weight: 1, group: 'recupero', color: 'C9A0DC' }, { code: 'RF', label: 'Recupero ferie', weight: 1, group: 'recupero', color: 'F4B183' }, { code: 'SP', label: 'Santo Patrono', weight: 1, group: 'patrono', color: 'FF99CC' }];
 const L = ['D', 'L', 'M', 'M', 'G', 'V', 'S'];
 const members = [{ id: 1, risorsa: 'Anna Rossi' }, { id: 2, risorsa: 'Luca Verdi' }];
-let cells; let canEdit; let custom;
+let cells; let canEdit; let custom; let me;
 const monthFor = (year, month) => {
   const count = new Date(year, month, 0).getDate();
   const days = Array.from({ length: count }, (_, i) => { const date = new Date(year, month - 1, i + 1); const iso = `${year}-${String(month).padStart(2, '0')}-${String(i + 1).padStart(2, '0')}`; return { day: i + 1, weekday: L[date.getDay()], weekend: [0, 6].includes(date.getDay()), holiday: custom.find(h => h.day === iso)?.name || (month === 1 && i === 0 ? 'Capodanno' : null) }; });
@@ -19,12 +19,12 @@ const monthFor = (year, month) => {
   return { year, month, label: `${['Gennaio', 'Febbraio', 'Marzo', 'Aprile', 'Maggio', 'Giugno', 'Luglio', 'Agosto', 'Settembre', 'Ottobre', 'Novembre', 'Dicembre'][month - 1]} ${year}`, workingDays: 20, days, rows: [row(1, 'Anna Rossi', 'Collaudo'), row(2, 'Luca Verdi', null)] };
 };
 beforeEach(() => {
-  cells = {}; canEdit = true; custom = [];
+  cells = {}; canEdit = true; custom = []; me = { memberId: null, name: null, status: 'no-match' };
   Object.values(service).forEach(fn => fn.mockReset?.()); downloadAbsencesPdf.mockClear();
   service.getAbsences.mockImplementation(async (from, to) => {
     const [fy, fm] = from.split('-').map(Number); const [ty, tm] = to.split('-').map(Number); const months = [];
     for (let i = fy * 12 + fm - 1; i <= ty * 12 + tm - 1; i++) months.push(monthFor(Math.floor(i / 12), (i % 12) + 1));
-    return { from, to, contract: '4490015980', kinds, months, customHolidays: custom.map((h, i) => ({ id: i + 1, ...h })), canEdit };
+    return { from, to, contract: '4490015980', kinds, months, customHolidays: custom.map((h, i) => ({ id: i + 1, ...h })), canEdit, me };
   });
   service.setAbsenceDay.mockImplementation(async (memberId, day, kind) => { const d = Number(day.slice(8)); cells[memberId] = { ...(cells[memberId] || {}) }; if (kind) cells[memberId][d] = kind; else delete cells[memberId][d]; return { saved: true }; });
   service.setAbsenceRange.mockResolvedValue({ set: 5, removed: 0, skippedNonWorking: 2, keptExisting: 1 });
@@ -185,4 +185,49 @@ test('un clic su un mese del riepilogo porta alla griglia di quel mese', async (
   window.HTMLElement.prototype.scrollIntoView = jest.fn(); mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Semestre' })); await waitFor(() => expect(monthSections()).toHaveLength(6));
   const target = monthSections()[2]; fireEvent.click(within(screen.getByRole('region', { name: 'Riepilogo del periodo' })).getByRole('button', { name: `Vai a ${target.getAttribute('aria-label')}` }));
   expect(window.HTMLElement.prototype.scrollIntoView).toHaveBeenCalled(); expect(window.HTMLElement.prototype.scrollIntoView.mock.instances.at(-1)).toBe(target);
+});
+
+describe('ognuno modifica le proprie ferie (riconosciuto dall’email)', () => {
+  test('con la mia email posso modificare SOLO la mia riga: le altre non sono tasti', async () => {
+    canEdit = false; me = { memberId: 1, name: 'Anna Rossi', status: 'ok' };
+    cells = { 2: { [weekday]: 'X' } };   // Luca ha un'assenza: la sua cella si LEGGE ma non e' un tasto
+    mount(); await waitGrid(); expect(cellOf('Anna Rossi', weekday)).toBeInTheDocument(); expect(screen.queryByRole('button', { name: new RegExp(`^Luca Verdi, ${weekday} `) })).toBeNull(); expect(screen.getByText(new RegExp(`Luca Verdi, ${weekday} .*Giorno intero`))).toBeInTheDocument();
+  });
+  test('dice chi sono e cosa posso fare', async () => {
+    canEdit = false; me = { memberId: 1, name: 'Anna Rossi', status: 'ok' }; mount(); await waitGrid(); expect(await screen.findByText(/puoi inserire e togliere le tue ferie e i tuoi permessi nella tua riga/)).toHaveTextContent('Sei Anna Rossi');
+  });
+  test('un clic sulla mia riga salva con il mio id risorsa, con il tipo scelto nella legenda', async () => {
+    canEdit = false; me = { memberId: 1, name: 'Anna Rossi', status: 'ok' }; mount(); await waitGrid();
+    fireEvent.click(within(screen.getByLabelText('Legenda e pennello')).getByRole('button', { name: /Pomeriggio/ })); fireEvent.click(cellOf('Anna Rossi', weekday));
+    await waitFor(() => expect(service.setAbsenceDay).toHaveBeenCalledWith(1, expect.any(String), 'P')); await waitFor(() => expect(cellOf('Anna Rossi', weekday)).toHaveTextContent('P'));
+  });
+  test('ho la legenda con il tipo da inserire e la gomma, ma non gli strumenti degli amministratori', async () => {
+    canEdit = false; me = { memberId: 1, name: 'Anna Rossi', status: 'ok' }; mount(); await waitGrid();
+    expect(within(screen.getByLabelText('Legenda e pennello')).getByRole('button', { name: /Gomma/ })).toBeInTheDocument(); expect(screen.getByRole('button', { name: /Inserisci un periodo/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Importa dal file Ferie/ })).toBeNull();
+  });
+  test('«Inserisci un periodo» mi propone soltanto me stessa', async () => {
+    canEdit = false; me = { memberId: 1, name: 'Anna Rossi', status: 'ok' }; mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: /Inserisci un periodo/ }));
+    expect([...within(screen.getByRole('dialog')).getByLabelText('Risorsa').querySelectorAll('option')].map(o => o.textContent)).toEqual(['Anna Rossi']);
+  });
+  test('le festività non le posso aggiungere né togliere', async () => {
+    canEdit = false; me = { memberId: 1, name: 'Anna Rossi', status: 'ok' }; custom = [{ day: '2026-06-29', name: 'Patrono' }]; mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Festività' }));
+    expect(screen.queryByRole('button', { name: 'Aggiungi' })).toBeNull(); expect(screen.queryByRole('button', { name: /Togli la festività/ })).toBeNull();
+  });
+  test.each([
+    ['no-account-email', /Il tuo account non ha un’email/],
+    ['no-match', /Non trovo una risorsa del Team con la tua stessa email/],
+    ['ambiguous', /La tua email è scritta su più di una risorsa/],
+    ['no-user', /Non riesco a riconoscere il tuo account/],
+  ])('se non posso modificare (%s) la pagina dice perché e nessuna cella è un tasto', async (status, text) => {
+    canEdit = false; me = { memberId: null, name: null, status }; mount(); await waitGrid(); expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^(Anna Rossi|Luca Verdi), \d+ / })).toBeNull(); expect(screen.queryByRole('button', { name: /Inserisci un periodo/ })).toBeNull(); expect(within(screen.getByLabelText('Legenda e pennello')).queryByRole('button', { name: /Gomma/ })).toBeNull();
+  });
+  test('un amministratore non vede messaggi sul collegamento e modifica tutte le righe', async () => {
+    canEdit = true; me = { memberId: null, name: null, status: 'no-match' }; mount(); await waitGrid(); expect(screen.queryByText(/Non trovo una risorsa del Team/)).toBeNull(); expect(cellOf('Anna Rossi', weekday)).toBeInTheDocument(); expect(cellOf('Luca Verdi', weekday)).toBeInTheDocument();
+  });
+  test('se il server rifiuta (403) il messaggio è mostrato e la riga non cambia', async () => {
+    canEdit = false; me = { memberId: 1, name: 'Anna Rossi', status: 'ok' }; service.setAbsenceDay.mockRejectedValueOnce(new Error('Puoi modificare solo le tue ferie e i tuoi permessi: la tua email deve essere uguale a quella della risorsa.'));
+    mount(); await waitGrid(); fireEvent.click(cellOf('Anna Rossi', weekday)); expect(await screen.findByRole('alert')).toHaveTextContent('Puoi modificare solo le tue ferie'); expect(cellOf('Anna Rossi', weekday)).not.toHaveTextContent('X');
+  });
 });

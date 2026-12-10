@@ -71,6 +71,16 @@ public static class AbsenceCalendar
         return new Totals(ferie, recuperi, patrono, total, working, Math.Max(0, working - total));
     }
 
+    // ---- email: l'unico dato che lega un utente a una risorsa del Team ----
+    /// <summary>Email pronta per il confronto: senza spazi (anche quelli invisibili di Excel: quello di larghezza zero va tolto a mano, quello non separabile lo toglie gia' Trim) e in minuscolo. Una stringa che non e' un indirizzo (senza @, con spazi in mezzo) vale «nessuna email».</summary>
+    public static string? NormalizeEmail(string? value)
+    {
+        var text = (value ?? "").Replace("\u200B", "").Trim().TrimEnd('.', ';', ',').Trim().ToLowerInvariant();
+        if (text.StartsWith("mailto:")) text = text[7..].Trim();
+        var at = text.IndexOf('@');
+        return text.Length > 3 && at > 0 && at == text.LastIndexOf('@') && at < text.Length - 1 && !text.Any(char.IsWhiteSpace) ? text : null;
+    }
+
     // ---- nomi: il file usa «Cognome Nome», la pagina Team puo' avere «Nome Cognome» ----
     public static string NameKey(string? name)
     {
