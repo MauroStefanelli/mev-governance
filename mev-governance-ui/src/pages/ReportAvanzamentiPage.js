@@ -5,6 +5,7 @@ import "./reportAvanzamenti.css";
 import { getMevList, getReleaseSchedules, upsertReleaseSchedule, deleteReleaseSchedule, renameReleaseSchedule, getReleaseProgress, putReleaseProgress, getRtiSocieta, deleteAllReleaseProgress } from "../services/mevService";
 import { resolveMandataryAndPartners } from "../utils/mevCompanies";
 import HelpHint from "../configuratore/HelpHint";
+import { findReleaseSheet } from "./reportReleaseMatch";
 import { HELP } from "../configuratore/helpTopics";
 
 // ── Palette ──────────────────────────────────────────────────────────────────
@@ -130,21 +131,18 @@ const normText = (s) =>
     .replace(/\s+/g, " ")
     .trim();
 
-// Legge file Excel, cerca il foglio con nome = releaseName, restituisce { matched, unmatched, sheetUsed }
+// Legge file Excel, cerca il foglio della release (anche scritta con altri separatori: R.27.01 = R.27_01), restituisce { matched, unmatched, sheetUsed, sheetHow }
 // Il match usa: GoTo (esatto) → Titolo ≈ descrizione (fuzzy) → Sistemi ≈ applicativo (fuzzy)
-const parseExcelToProgress = (file, mevRows, releaseName) =>
+export const parseExcelToProgress = (file, mevRows, releaseName) =>
   new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = (e) => {
       try {
         const wb = XLSX.read(e.target.result, { type: "array", cellDates: false });
 
-        // Cerca lo sheet il cui nome corrisponde alla release (case-insensitive, trim)
-        const releaseNorm = (releaseName || "").trim().toLowerCase();
-        const sheetName =
-          wb.SheetNames.find(n => n.trim().toLowerCase() === releaseNorm) ||
-          wb.SheetNames.find(n => n.trim().toLowerCase().includes(releaseNorm)) ||
-          null;
+        // Cerca lo sheet della release: nome identico, poi lo stesso nome con altri separatori (R.27_01 per R.27.01), poi un nome che la contiene
+        const found = findReleaseSheet(wb.SheetNames, releaseName);
+        const sheetName = found ? found.sheet : null;
 
         if (!sheetName) {
           const available = wb.SheetNames.join(", ");
@@ -156,7 +154,7 @@ const parseExcelToProgress = (file, mevRows, releaseName) =>
 
         const ws = wb.Sheets[sheetName];
         const raw = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" });
-        if (raw.length < 2) { resolve({ matched: [], unmatched: [], sheetUsed: sheetName }); return; }
+        if (raw.length < 2) { resolve({ matched: [], unmatched: [], sheetUsed: sheetName, sheetHow: found.how }); return; }
 
         // Trova riga header (prima delle prime 5 righe che contiene "goto" oppure "id_mev")
         let headerRowIdx = 0;
@@ -318,7 +316,7 @@ const parseExcelToProgress = (file, mevRows, releaseName) =>
           matched.push({ mevId: resolved.id, idMev: idMevRaw, goTo: goToRaw || titoloRaw, method: resolved.method, fields });
         }
 
-        resolve({ matched, unmatched: [...unmatchedSet], sheetUsed: sheetName });
+        resolve({ matched, unmatched: [...unmatchedSet], sheetUsed: sheetName, sheetHow: found.how });
       } catch (err) {
         reject(err);
       }
@@ -645,7 +643,7 @@ export default function ReportAvanzamentiPage({ onUnauthorized, ambienteId, role
       const releaseLabel = selectedRelease === "__ALL__" ? "Tutte le release" : selectedRelease;
       // Passa mevRows completo (non filteredRows): il match deve cercare su tutto il dataset,
       // indipendentemente da stato/applicativo/release della MEV
-      const result = await parseExcelToProgress(file, mevRows, releaseLabel);
+      const result = { ...(await parseExcelToProgress(file, mevRows, releaseLabel)), releaseAsked: releaseLabel };
       // Auto-crea release rilevate dall'Excel che non esistono ancora in lista
       if (result?.detectedRelease && result.detectedRelease !== releaseLabel) {
         const detected = result.detectedRelease.trim();
@@ -1208,6 +1206,11 @@ export default function ReportAvanzamentiPage({ onUnauthorized, ambienteId, role
             <p style={{ margin: "0 0 20px", fontSize: 13, color: C.muted }}>
               Foglio letto: <strong style={{ color: C.accent }}>{importPreview.sheetUsed}</strong> · Controlla i dati prima di applicarli. Le modifiche non vengono salvate automaticamente.
             </p>
+            {importPreview.sheetHow && importPreview.sheetHow !== "identico" && importPreview.releaseAsked && (
+              <p role="note" style={{ margin: "-10px 0 16px", padding: "8px 12px", fontSize: 12.5, borderRadius: 8, background: "#fff7e6", border: "1px solid #f0d9a0", color: "#7a4b00" }}>
+                Il foglio del file si chiama «{importPreview.sheetUsed}» e la release scelta è «{importPreview.releaseAsked}»: li ho considerati la stessa release perché cambia solo la scrittura (punti, trattini o maiuscole). Se non è giusto, annulla e scegli un altro file.
+              </p>
+            )}
 
             {/* Riepilogo */}
             <div style={{ display: "flex", gap: 12, marginBottom: 20, flexWrap: "wrap" }}>
