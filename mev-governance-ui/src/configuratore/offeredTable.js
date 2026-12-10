@@ -44,6 +44,29 @@ export function changedCells(original, current) {
   return set;
 }
 
+// Un importo scritto come si scrive a mano («1.234,50», «€ 600», «600») -> numero; null se vuoto o non valido. Stessa lettura di priceProblem.
+export function parsePrice(raw) {
+  const value = String(raw ?? '').replace('€', '').replace(/\s| /g, '');
+  if (value === '') return null;
+  let t = value;
+  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.'); else if ((t.match(/\./g) || []).length > 1) t = t.replace(/\./g, '');
+  return /^-?\d+(\.\d+)?$/.test(t) && Number.isFinite(Number(t)) ? Number(t) : null;
+}
+// Lo sconto dell'offerto sulla base d'asta, in percentuale con due decimali; null se la base non c'e' (o e' 0) o manca l'offerto.
+export const discountOf = (base, offered) => base > 0 && offered != null ? Math.round((1 - offered / base) * 10000) / 100 : null;
+
+// Tutto cio' che la pagina di dettaglio di una voce mostra, calcolato dai valori correnti della tabella (anche quelli non ancora salvati).
+export function voiceDetail(row, original) {
+  const prices = TYPES.map(type => ({ type, label: type === 'REALIZZAZIONE' ? 'Realizzazione' : 'Modifica', cells: BANDS.map(band => {
+    const base = gara(row, type, band); const offered = parsePrice(row.prezzi[type][band]);
+    return { band, base, offered, raw: row.prezzi[type][band], discount: discountOf(base, offered), changed: !!original && row.prezzi[type][band] !== original.prezzi[type][band] };
+  }) }));
+  const descriptions = BANDS.map(band => ({ band, text: row.descrizioni[band].trim(), changed: !!original && row.descrizioni[band] !== original.descrizioni[band] }));
+  const driver = row.descrizione.trim();
+  const unsaved = !!original && (row.descrizione !== original.descrizione || prices.some(p => p.cells.some(c => c.changed)) || descriptions.some(d => d.changed));
+  return { id: row.id, ambito: row.ambito, nome: row.nome, driver, driverChanged: !!original && row.descrizione !== original.descrizione, tenderDescription: row.descrizioneGara.trim(), usesTenderDescription: driver === '' && row.descrizioneGara.trim() !== '', prices, descriptions, unsaved };
+}
+
 // Controllo immediato di una cella-prezzo (lo stesso del server, cosi' l'errore si vede mentre si scrive). Restituisce {error} oppure {warning} oppure {}.
 export function priceProblem(raw, base) {
   const value = String(raw ?? '').replace('€', '').replace(/\s| /g, '');

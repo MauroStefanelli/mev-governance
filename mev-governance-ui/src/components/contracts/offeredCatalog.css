@@ -1,3 +1,4 @@
+@import './offeredCatalogVoice.css';
 /* «Voci di catalogo offerti»: scheda del lotto, pannello di caricamento (chiuso di default) e tabella modificabile. */
 .oc { --oc-ink: #172b4d; --oc-muted: #5d718a; --oc-line: #dce5ef; --oc-soft: #f4f7fb; --oc-brand: #1a73e8; --oc-brand-dark: #1459b8; --oc-ok: #166534; --oc-ok-bg: #e8f6ef; --oc-warn: #7a4b00; --oc-warn-bg: #fff4d6; --oc-bad: #b00020; --oc-bad-bg: #fdecec;
   background: #fff; border: 1px solid var(--oc-line); border-radius: 18px; box-shadow: 0 6px 24px rgba(23, 43, 77, .06); color: var(--oc-ink); overflow: hidden; margin-bottom: 24px; }

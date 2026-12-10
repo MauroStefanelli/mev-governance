@@ -223,3 +223,17 @@ describe('the loading part opens only on request', () => {
     expect(screen.getByRole('region', { name: 'Caricamento del catalogo offerto' })).toBeInTheDocument();
   });
 });
+
+test('leggendo una voce la pagina diventa quella della voce (via testata, riepilogo e caricamento); tornando all\'elenco tutto riappare', async () => {
+  const row = id => ({ id, ambito: 'Frontend', nome: `Voce ${id}`, descrizioneGara: 'gara', covered: true, prezziGara: { REALIZZAZIONE: { Semplice: 1200, Medio: 2800, Complesso: 4800 }, MODIFICA: { Semplice: 280, Medio: 840, Complesso: 1400 } },
+    descrizione: `Driver ${id}`, descrizioni: { Semplice: 'S', Medio: 'M', Complesso: 'C' }, prezzi: { REALIZZAZIONE: { Semplice: 600, Medio: 1400, Complesso: 2400 }, MODIFICA: { Semplice: 140, Medio: 420, Complesso: 700 } } });
+  service.offeredCatalogLots.mockResolvedValue([lotInfo({ offered: { count: 2, meta: { fileName: 'catalogo.xlsx', importedAt: '2026-11-21T10:00:00.000Z' } } })]);
+  service.offeredCatalogTable.mockResolvedValue({ stamp: 's', loaded: true, meta: {}, rows: [row('236'), row('239')] });
+  render(<OfferedCatalogPanel contractId="poste-tet-2025" lotId="2" />);
+  const head = await screen.findByRole('heading', { name: /Poste TeT · Lotto 2/ }); expect(head.closest('[hidden]')).toBeNull();
+  fireEvent.click(await screen.findByRole('button', { name: 'Apri i dettagli della voce 236' }));
+  expect(head.closest('[hidden]')).not.toBeNull(); expect(screen.queryByRole('button', { name: 'Aggiorna catalogo' })).toBeNull();          // il tasto c'e' ancora ma e' nascosto: non si vede e non si raggiunge
+  expect(screen.getByRole('button', { name: 'Aggiorna catalogo', hidden: true }).closest('[hidden]')).not.toBeNull(); expect(screen.getByText(/Le iniziative già salvate non cambiano da sole/).closest('[hidden]')).not.toBeNull();
+  const page = screen.getByRole('region', { name: 'Dettaglio della voce 236' }); expect(page.closest('[hidden]')).toBeNull(); expect(page).toHaveTextContent('Poste TeT · Lotto 2');
+  fireEvent.click(within(page).getByRole('button', { name: /Torna all’elenco/ })); await waitFor(() => expect(head.closest('[hidden]')).toBeNull()); expect(screen.getByRole('button', { name: 'Aggiorna catalogo' }).closest('[hidden]')).toBeNull(); expect(screen.getByText(/Le iniziative già salvate non cambiano da sole/).closest('[hidden]')).toBeNull();
+});

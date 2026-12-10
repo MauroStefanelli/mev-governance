@@ -2,11 +2,12 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { offeredCatalogLots, downloadOfferedCatalogTemplate, previewOfferedCatalog, importOfferedCatalog, removeOfferedCatalog } from '../../services/mevService';
 import { euro } from '../../utils';
 import OfferedCatalogTable from './OfferedCatalogTable';
+import { discountOf } from '../../configuratore/offeredTable';
 import './offeredCatalog.css';
 
 const save = (blob, name) => { const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = name; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); };
 const when = value => { const date = new Date(value); return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }); };
-export const discountOf = (base, offered) => base > 0 && offered != null ? Math.round((1 - offered / base) * 10000) / 100 : null;
+export { discountOf };
 const percent = value => value == null ? '—' : `${value.toLocaleString('it-IT', { maximumFractionDigits: 2 })}%`;
 const BAND_ORDER = ['REALIZZAZIONE', 'MODIFICA'];
 const label = cell => `${cell.tipo === 'REALIZZAZIONE' ? 'Realizzazione' : 'Modifica'} ${cell.fascia}`;
@@ -20,6 +21,7 @@ export default function OfferedCatalogPanel({ contractId, lotId, onChanged }) {
   const [file, setFile] = useState(null);
   const [preview, setPreview] = useState(null);
   const [notice, setNotice] = useState('');
+  const [reading, setReading] = useState(false);   // una voce e' aperta nella scheda di dettaglio: il resto della pagina (testata, riepilogo, caricamento) si nasconde
   const [version, setVersion] = useState(0);   // cambia dopo un import o una rimozione: la tabella si ricarica
   const [importOpen, setImportOpen] = useState(false);   // tutta la parte di caricamento resta chiusa finche' non si preme Carica / Aggiorna
   const load = useCallback(async () => { try { setLots(await offeredCatalogLots()); setError(''); } catch (e) { setError(e.message); setLots([]); } }, []);
@@ -41,6 +43,7 @@ export default function OfferedCatalogPanel({ contractId, lotId, onChanged }) {
   const by = meta?.updatedByFullName || meta?.updatedBy || meta?.importedByFullName || meta?.importedBy;
   const stamp = meta?.updatedAt || meta?.importedAt;
   return <section className="oc" aria-label="Voci di catalogo offerti">
+    <div hidden={reading}>
     <div className="oc-head">
       <div className="oc-title">
         <p className="oc-eyebrow">Catalogo offerto</p>
@@ -103,7 +106,8 @@ export default function OfferedCatalogPanel({ contractId, lotId, onChanged }) {
     {!has && !importOpen && <div className="oc-empty"><h4>Il catalogo offerto non è ancora stato caricato</h4>
       <p>Finché non lo carichi, il lotto usa i prezzi di gara. Premi «Carica catalogo» in alto e scegli il file Excel con i prezzi offerti dopo l’aggiudicazione: le voci compariranno qui, pronte da controllare e modificare.</p></div>}
 
-    {has && <div className="oc-body"><OfferedCatalogTable contractId={contractId} lotId={lotId} reloadKey={version} onSaved={load} /></div>}
-    <p className="oc-foot">Le iniziative già salvate non cambiano da sole: nel Configuratore, aprendo l’iniziativa, compare «Riallinea ai prezzi offerti» con l’anteprima dei totali.</p>
+    </div>
+    {has && <div className="oc-body"><OfferedCatalogTable contractId={contractId} lotId={lotId} reloadKey={version} onSaved={load} onVoiceOpen={setReading} lotLabel={`${lot.contractName ? `${lot.contractName} · ` : ''}Lotto ${lot.lotId}`} /></div>}
+    <p className="oc-foot" hidden={reading}>Le iniziative già salvate non cambiano da sole: nel Configuratore, aprendo l’iniziativa, compare «Riallinea ai prezzi offerti» con l’anteprima dei totali.</p>
   </section>;
 }

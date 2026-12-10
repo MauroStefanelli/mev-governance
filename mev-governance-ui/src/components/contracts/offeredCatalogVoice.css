@@ -1,0 +1,30 @@
+/* La scheda di una voce del catalogo offerto: pensata per essere LETTA (testo largo, interlinea, descrizioni intere). */
+.ocv { font: 400 15px/1.6 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: #243247; max-width: 1180px; }
+.ocv-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 14px; position: sticky; top: 0; z-index: 5; background: #fff; padding: 8px 0; border-bottom: 1px solid #e3e9f1; }
+.ocv-back, .ocv-step { min-height: 42px; padding: 8px 16px; border-radius: 10px; border: 1px solid #b9cde6; background: #fff; color: #1b4f9a; font: 700 14px/1.2 inherit; cursor: pointer; }
+.ocv-back:hover:not(:disabled), .ocv-step:hover:not(:disabled) { background: #eef5fd; } .ocv-step:disabled { opacity: .4; cursor: not-allowed; }
+.ocv-back:focus-visible, .ocv-step:focus-visible, .ocv-head h2:focus-visible { outline: 3px solid #75a7f7; outline-offset: 2px; }
+.ocv-nav { display: flex; align-items: center; gap: 8px; } .ocv-pos { color: #5d718a; font-size: 13.5px; min-width: 110px; text-align: center; }
+.ocv-head { margin: 0 0 18px; } .ocv-eyebrow { margin: 0; color: #5d718a; font-size: 13.5px; letter-spacing: .2px; } .ocv-eyebrow strong { color: #1f3864; font-size: 15px; }
+.ocv-head h2 { margin: 4px 0 0; font-size: 26px; line-height: 1.25; color: #102a47; overflow-wrap: anywhere; }
+.ocv-unsaved { margin: 10px 0 0; padding: 8px 12px; border-radius: 8px; background: #fff4dc; border: 1px solid #f0d9a0; color: #7a4b00; font-size: 14px; }
+.ocv-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 16px; margin: 0 0 16px; align-items: start; }
+.ocv-card { background: #fff; border: 1px solid #dce4ef; border-radius: 14px; padding: 16px 20px; min-width: 0; }
+.ocv-card h3 { margin: 0 0 10px; font-size: 14px; letter-spacing: .5px; text-transform: uppercase; color: #3a5070; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ocv-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15.5px; line-height: 1.65; margin: 0; } .ocv-empty { color: #7b8ba0; font-style: italic; }
+.ocv-note { margin: 10px 0 0; color: #5d718a; font-size: 13px; }
+.ocv-bands dl { margin: 0; display: flex; flex-direction: column; gap: 14px; } .ocv-band { padding: 0 0 12px; border-bottom: 1px solid #eef2f6; } .ocv-band:last-child { border-bottom: none; padding-bottom: 0; }
+.ocv-band dt { font-weight: 800; color: #1f3864; margin: 0 0 4px; display: flex; align-items: center; gap: 8px; } .ocv-band dd { margin: 0; }
+.ocv-prices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.ocv-table { border-collapse: collapse; width: 100%; font-size: 14.5px; font-variant-numeric: tabular-nums; } .ocv-table caption { text-align: left; font-weight: 800; color: #1f3864; padding: 0 0 6px; font-size: 15px; }
+.ocv-table th, .ocv-table td { padding: 9px 10px; border-bottom: 1px solid #e3e9f1; text-align: left; } .ocv-table thead th { background: #eef3fa; color: #3a5070; font-size: 12.5px; } .ocv-table .is-num { text-align: right; }
+.ocv-table .is-offered { font-weight: 800; color: #102a47; } .ocv-table tr.is-changed td, .ocv-table tr.is-changed th { background: #fffbe8; }
+.ocv-bad { color: #9b1c1c; font-weight: 700; }
+.ocv-tag { display: inline-block; padding: 1px 8px; border-radius: 10px; background: #fff0b8; color: #6b4b00; font-size: 11px; font-weight: 700; text-transform: none; letter-spacing: 0; }
+.ocv-missing { padding: 14px; border: 1px solid #f3b7b7; background: #fdecec; border-radius: 10px; color: #9b1c1c; }
+/* Nella tabella l'ID diventa un tasto: si vede che si puo' premere. */
+.oc-idlink { all: unset; box-sizing: border-box; cursor: pointer; font-weight: 800; color: #1b4f9a; text-decoration: underline; text-underline-offset: 3px; min-width: 44px; min-height: 36px; display: inline-flex; align-items: center; }
+.oc-idlink:hover { color: #123a74; background: #eef5fd; } .oc-idlink:focus-visible { outline: 3px solid #75a7f7; outline-offset: 1px; border-radius: 4px; }
+@media (max-width: 860px) { .ocv-grid, .ocv-prices { grid-template-columns: 1fr; } .ocv-head h2 { font-size: 22px; } .ocv-card { padding: 14px; } .ocv-nav { width: 100%; justify-content: space-between; } }
+@media (max-width: 520px) { .ocv-table { font-size: 13px; table-layout: fixed; } .ocv-table th, .ocv-table td { padding: 8px 5px; overflow-wrap: anywhere; } .ocv-table thead th { font-size: 11px; } .ocv-card { padding: 12px; } }
+.ocv-prices > * { min-width: 0; }
