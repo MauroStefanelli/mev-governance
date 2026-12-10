@@ -6,6 +6,7 @@ import { getMevList, getReleaseSchedules, upsertReleaseSchedule, deleteReleaseSc
 import { resolveMandataryAndPartners } from "../utils/mevCompanies";
 import HelpHint from "../configuratore/HelpHint";
 import { findReleaseSheet, planAllReleases, sameRelease } from "./reportReleaseMatch";
+import { buildIndex, resolveRow } from "./reportRowMatch";
 import { HELP } from "../configuratore/helpTopics";
 
 // ── Palette ──────────────────────────────────────────────────────────────────
@@ -123,20 +124,12 @@ const excelDateToISO = (v) => {
 const normHeader = (h) =>
   String(h || "").replace(/^\uFEFF/, "").trim().toLowerCase().replace(/\s+/g, " ");
 
-// ── Normalizzazione per match testuale (rimuove punteggiatura, spazi multipli) ─
-const normText = (s) =>
-  String(s || "").trim().toLowerCase()
-    // Replace any character that is not letter (including basic Latin-1), number or whitespace
-    .replace(/[^A-Za-z0-9\u00C0-\u017F\s]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-
 // Legge UN foglio del file e lo abbina alle righe MEV date (mevRows). Restituisce { matched, unmatched, sheetUsed }; solleva un errore se il foglio non ha la colonna GOTO o ID_MEV.
 // Il match usa: ID_MEV → GoTo (esatto) → Titolo ≈ descrizione (fuzzy) → Sistemi ≈ applicativo (fuzzy)
 const readProgressSheet = (wb, sheetName, mevRows) => {
         const ws = wb.Sheets[sheetName];
         const raw = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" });
-        if (raw.length < 2) return { matched: [], unmatched: [], sheetUsed: sheetName };
+        if (raw.length < 2) return { matched: [], unmatched: [], ambiguous: [], sheetUsed: sheetName };
 
         // Trova riga header (prima delle prime 5 righe che contiene "goto" oppure "id_mev")
         let headerRowIdx = 0;
@@ -160,95 +153,14 @@ const readProgressSheet = (wb, sheetName, mevRows) => {
           const error = new Error(`Colonna "GOTO" o "ID_MEV" non trovata nel foglio "${sheetName}".`); error.noKeyColumn = true; throw error;
         }
 
-        // ── Indici di ricerca sul dataset MEV ────────────────────────────────
-        // idMap: excelId (valore colonna ID/ID_MEV del file Excel) → r.id (DB id usato come mevId)
-        const idMap = {};
-        mevRows.forEach(r => {
-          // Mappa sia excelId (es. "105") che id DB come chiavi per massima copertura
-          if (r.excelId) idMap[String(r.excelId).trim()] = String(r.id);
-          idMap[String(r.id)] = String(r.id);
-        });
-
-        // goToMap: match esatto GoTo → mevId
-        const goToMap = {};
-        mevRows.forEach(r => {
-          if (r.goTo) goToMap[String(r.goTo).trim().toUpperCase()] = String(r.id);
-        });
-
-        // titoloMap: normText(descrizione) → mevId  (per match su TITOLO)
-        const titoloMap = {};
-        mevRows.forEach(r => {
-          const k = normText(r.descrizione || r.goTo || "");
-          if (k) titoloMap[k] = String(r.id);
-        });
-
-        // sistemiMap: normText(applicativo) → [mevId, ...]  (1 applicativo → N GoTo)
-        const sistemiMap = {};
-        mevRows.forEach(r => {
-          const k = normText(r.applicativo || "");
-          if (k) {
-            if (!sistemiMap[k]) sistemiMap[k] = [];
-            sistemiMap[k].push(String(r.id));
-          }
-        });
-
-        // ── Risolve mevId per una riga Excel ─────────────────────────────────
-        // Strategia: ID_MEV diretto → GoTo esatto → Titolo fuzzy → Sistemi+GoTo incrociato
-        const resolveMevId = (idMevRaw, goToRaw, titoloRaw, sistemiRaw) => {
-          // 0) ID_MEV diretto — priorità assoluta
-          if (idMevRaw) {
-            // Normalizza: "18.0" → "18", "18" → "18", "  18  " → "18"
-            const rawStr = String(idMevRaw).trim();
-            // Se è un numero con .0 lo converte in intero
-            const asNum = parseFloat(rawStr);
-            const key = !isNaN(asNum) && String(asNum) !== rawStr
-              ? String(Math.round(asNum))   // 18.0 → "18"
-              : rawStr;
-            // Prova anche come stringa originale e come intero
-            if (idMap[key]) return { id: idMap[key], method: "id_mev" };
-            if (idMap[rawStr]) return { id: idMap[rawStr], method: "id_mev" };
-            if (!isNaN(asNum) && idMap[String(Math.round(asNum))]) return { id: idMap[String(Math.round(asNum))], method: "id_mev" };
-          }
-
-          // 1) GoTo esatto
-          const goToKey = goToRaw.toUpperCase();
-          if (goToMap[goToKey]) return { id: goToMap[goToKey], method: "goto" };
-
-          // 2) Titolo: confronto normalizzato
-          if (titoloRaw) {
-            const tk = normText(titoloRaw);
-            // Match esatto normalizzato
-            if (titoloMap[tk]) return { id: titoloMap[tk], method: "titolo-esatto" };
-            // Match parziale: il titolo MEV è contenuto nel titolo Excel o viceversa (min 10 char)
-            const entries = Object.entries(titoloMap);
-            for (const [k, id] of entries) {
-              if (k.length >= 10 && (tk.includes(k) || k.includes(tk)))
-                return { id, method: "titolo-parziale" };
-            }
-          }
-
-          // 3) Sistemi + GoTo parziale incrociato
-          // Se il campo SISTEMI coincide con r.applicativo E il GoTo Excel è contenuto in r.goTo
-          if (sistemiRaw) {
-            const sk = normText(sistemiRaw);
-            const candidateIds = sistemiMap[sk] || [];
-            if (candidateIds.length === 1) return { id: candidateIds[0], method: "sistemi-unico" };
-            // Più candidati → tiebreak con GoTo parziale
-            if (candidateIds.length > 1 && goToRaw) {
-              const gn = normText(goToRaw);
-              const hit = mevRows.find(r =>
-                candidateIds.includes(String(r.id)) &&
-                (normText(r.goTo).includes(gn) || gn.includes(normText(r.goTo)))
-              );
-              if (hit) return { id: String(hit.id), method: "sistemi+goto" };
-            }
-          }
-
-          return null;
-        };
+        // ── Indice di ricerca sul dataset MEV ────────────────────────────────
+        // Lo stesso GoTo puo' stare su piu' Sistemi: la logica di abbinamento (reportRowMatch) guarda ID_MEV, poi GoTo (+ Sistema + titolo se e' ripetuto), poi il titolo, poi il Sistema.
+        const index = buildIndex(mevRows);
+        const resolveMevId = (idMevRaw, goToRaw, titoloRaw, sistemiRaw, used) => resolveRow(index, { idMev: idMevRaw, goTo: goToRaw, title: titoloRaw, system: sistemiRaw }, used);
 
         const matched = [];
         const unmatchedSet = new Set();
+        const ambiguous = [];
         const usedMevIds = new Set(); // evita duplicati
 
         for (let i = headerRowIdx + 1; i < raw.length; i++) {
@@ -265,8 +177,14 @@ const readProgressSheet = (wb, sheetName, mevRows) => {
           const isTotale = (s) => s.toLowerCase().includes("totale");
           if (isTotale(idMevRaw) || isTotale(goToRaw) || isTotale(titoloRaw)) break;
 
-          const resolved = resolveMevId(idMevRaw, goToRaw, titoloRaw, sistemiRaw);
+          const resolved = resolveMevId(idMevRaw, goToRaw, titoloRaw, sistemiRaw, usedMevIds);
 
+          // Lo stesso GoTo su piu' MEV e nessun dato per distinguerle: non si sceglie a caso, la riga si segnala
+          if (resolved?.ambiguous) {
+            const label = idMevRaw || goToRaw || titoloRaw;
+            ambiguous.push({ label, goTo: goToRaw, system: sistemiRaw, reason: resolved.reason, candidates: resolved.ambiguous.map(id => mevRows.find(r => String(r.id) === id)).filter(Boolean).map(r => `${r.applicativo || "?"} (id ${r.id})`) });
+            continue;
+          }
           if (!resolved || usedMevIds.has(resolved.id)) {
             // Etichetta per "non trovato": preferisce ID_MEV, poi GoTo, poi titolo
             const label = idMevRaw || goToRaw || titoloRaw;
@@ -297,7 +215,7 @@ const readProgressSheet = (wb, sheetName, mevRows) => {
           matched.push({ mevId: resolved.id, idMev: idMevRaw, goTo: goToRaw || titoloRaw, method: resolved.method, fields });
         }
 
-        return { matched, unmatched: [...unmatchedSet], sheetUsed: sheetName };
+        return { matched, unmatched: [...unmatchedSet], ambiguous, sheetUsed: sheetName };
 };
 
 // «Tutte le release»: legge TUTTI i fogli del file che sono una release dell'app (R.26_05 per R.26.05, ...), uno per uno, e li abbina alle MEV di QUELLA release.
@@ -315,19 +233,20 @@ export const parseExcelAllReleases = (file, mevRows, releases) =>
           return;
         }
         const releaseOfRow = r => [(r.releaseExcel || "").trim(), (r.pRelease || "").trim()];
-        const perSheet = []; const matched = []; const unmatched = []; const failed = [];
+        const perSheet = []; const matched = []; const unmatched = []; const ambiguous = []; const failed = [];
         const usedMevIds = new Set();
         for (const entry of plan.sheets) {
           const rowsOfRelease = mevRows.filter(r => releaseOfRow(r).some(name => name && sameRelease(name, entry.release)));
           try {
             const result = readProgressSheet(wb, entry.sheet, rowsOfRelease.length ? rowsOfRelease : []);
             const fresh = result.matched.filter(item => !usedMevIds.has(item.mevId)); fresh.forEach(item => usedMevIds.add(item.mevId));
-            perSheet.push({ sheet: entry.sheet, release: entry.release, how: entry.how, matched: fresh.length, unmatched: result.unmatched.length, rowsOfRelease: rowsOfRelease.length });
+            perSheet.push({ sheet: entry.sheet, release: entry.release, how: entry.how, matched: fresh.length, unmatched: result.unmatched.length, ambiguous: (result.ambiguous || []).length, rowsOfRelease: rowsOfRelease.length });
+            (result.ambiguous || []).forEach(item => ambiguous.push({ ...item, sheet: entry.sheet }));
             matched.push(...fresh.map(item => ({ ...item, release: entry.release, sheet: entry.sheet })));
             result.unmatched.forEach(label => unmatched.push(`${label} (${entry.sheet})`));
           } catch (error) { failed.push({ sheet: entry.sheet, release: entry.release, reason: error.message }); }
         }
-        resolve({ matched, unmatched, sheetUsed: perSheet.map(x => x.sheet).join(", "), sheetHow: "tutte", allReleases: true, perSheet, skipped: plan.skipped, failed });
+        resolve({ matched, unmatched, ambiguous, sheetUsed: perSheet.map(x => x.sheet).join(", "), sheetHow: "tutte", allReleases: true, perSheet, skipped: plan.skipped, failed });
       } catch (err) { reject(err); }
     };
     reader.onerror = () => reject(new Error("Errore lettura file."));
@@ -1283,6 +1202,12 @@ export default function ReportAvanzamentiPage({ onUnauthorized, ambienteId, role
                 <div style={{ fontSize: 22, fontWeight: 800, color: C.success }}>{importPreview.matched.length}</div>
                 <div style={{ fontSize: 11, color: C.success, fontWeight: 600, marginTop: 2 }}>Righe abbinate</div>
               </div>
+              {importPreview.ambiguous?.length > 0 && (
+                <div style={{ flex: 1, minWidth: 120, background: "#FDECEC", border: "1px solid #F3B7B7", borderRadius: 10, padding: "12px 16px" }}>
+                  <div style={{ fontSize: 22, fontWeight: 800, color: "#9B1C1C" }}>{importPreview.ambiguous.length}</div>
+                  <div style={{ fontSize: 11, color: "#9B1C1C", fontWeight: 600, marginTop: 2 }}>Righe ambigue</div>
+                </div>
+              )}
               {importPreview.unmatched.length > 0 && (
                 <div style={{ flex: 1, minWidth: 120, background: C.warnLt, border: `1px solid #FCD34D`,
                   borderRadius: 10, padding: "12px 16px" }}>
@@ -1332,6 +1257,26 @@ export default function ReportAvanzamentiPage({ onUnauthorized, ambienteId, role
                       </span>
                     </div>
                   ))}
+                </div>
+              </div>
+            )}
+
+            {/* Righe ambigue: lo stesso GoTo su piu' Sistemi e nessun dato per scegliere */}
+            {importPreview.ambiguous?.length > 0 && (
+              <div style={{ marginBottom: 16 }} role="alert">
+                <div style={{ fontSize: 12, fontWeight: 700, color: "#9B1C1C", marginBottom: 6, textTransform: "uppercase", letterSpacing: "0.4px" }}>
+                  Righe che non so a quale MEV assegnare (non vengono importate)
+                </div>
+                <div style={{ background: "#FDECEC", border: "1px solid #F3B7B7", borderRadius: 8, padding: "10px 14px", fontSize: 12, color: "#7A1C1C", lineHeight: 1.7 }}>
+                  {importPreview.ambiguous.slice(0, 12).map((item, i) => (
+                    <div key={i} data-testid="ambiguous-line">
+                      <strong>{item.label}{item.sheet ? ` (${item.sheet})` : ""}</strong>
+                      {item.system ? ` · sistema «${item.system}» nel file` : " · nel file non c’è il sistema"}
+                      {" — "}{item.reason === "sistema-non-trovato" ? "nessuna MEV con quel GoTo ha quel sistema" : item.reason === "titolo-ripetuto" ? "più MEV con lo stesso titolo" : "lo stesso GoTo è su più MEV"}: {item.candidates.join(", ")}
+                    </div>
+                  ))}
+                  {importPreview.ambiguous.length > 12 && <div>… e altre {importPreview.ambiguous.length - 12}</div>}
+                  <div style={{ marginTop: 6, color: "#5d718a" }}>Per importarle aggiungi al file la colonna «ID_MEV» (o «Sistemi» con il nome del sistema, come in app) su queste righe.</div>
                 </div>
               </div>
             )}

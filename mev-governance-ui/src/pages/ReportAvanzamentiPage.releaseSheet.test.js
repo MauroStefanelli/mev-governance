@@ -126,3 +126,79 @@ describe('importare dal file con «Tutte le release» selezionato', () => {
     await mount('R.27.01'); await upload(workbookFile({ 'R.27_01': sheetRows, 'R.26_05': [['GOTO', 'Requisito'], ['146023', 1]] })); expect(await screen.findByText('Anteprima Import Excel')).toBeInTheDocument(); expect(screen.queryAllByTestId('sheet-line')).toHaveLength(0); expect(screen.getByText(/Applica 2 righe/)).toBeInTheDocument();
   });
 });
+
+// ---------------------------------------------------------------- lo stesso GoTo su Sistemi diversi
+describe('lo stesso GoTo su Sistemi diversi (il caso reale: 143247, HandlingFees Dogana)', () => {
+  const same = [
+    { id: 12, excelId: 12, goTo: '143247', applicativo: 'SP1', descrizione: 'HandlingFees Dogana', stato: 'Approvato', releaseExcel: 'R.26.07', importoExcel: 10 },
+    { id: 54, excelId: 54, goTo: '143247', applicativo: 'ILP', descrizione: 'HandlingFees Dogana', stato: 'Approvato', releaseExcel: 'R.26.07', importoExcel: 10 },
+    { id: 55, excelId: 55, goTo: '143247', applicativo: 'SORTING CONTROLLER', descrizione: 'HandlingFees Dogana', stato: 'Approvato', releaseExcel: 'R.26.07', importoExcel: 10 },
+    { id: 56, excelId: 56, goTo: '143247', applicativo: 'IPER_IPERSUITE', descrizione: 'HandlingFees Dogana', stato: 'Approvato', releaseExcel: 'R.26.07', importoExcel: 10 },
+  ];
+  const mountSame = async (release = 'R.26.07') => {
+    Object.keys(service_mocks).forEach(key => delete service_mocks[key]); localStorage.clear(); localStorage.setItem('reportAvanzamenti_release_1', release);
+    service_mocks.getMevList = jest.fn(async () => same); service_mocks.getRtiSocieta = jest.fn(async () => []);
+    service_mocks.getReleaseSchedules = jest.fn(async () => ({ records: [{ id: 'a', title: 'R.26.07' }] })); service_mocks.getReleaseProgress = jest.fn(async () => []); service_mocks.putReleaseProgress = jest.fn(async () => ({}));
+    const view = render(<ReportAvanzamentiPage ambienteId="1" role="Admin" roles={['Admin']} />); await screen.findAllByText('143247'); return view;
+  };
+  const head = ['GOTO', 'Sistemi', 'Requisito'];
+
+  test('quattro righe con lo stesso GoTo e quattro sistemi: tutte e quattro importate, ognuna sulla sua MEV', async () => {
+    await mountSame(); await upload(workbookFile({ 'R.26.07': [head, ['143247', 'SP1', 10], ['143247', 'ILP', 20], ['143247', 'SORTING CONTROLLER', 30], ['143247', 'IPER_IPERSUITE', 40]] }));
+    expect(await screen.findByText('Anteprima Import Excel')).toBeInTheDocument(); expect(screen.getByText(/Applica 4 righe/)).toBeInTheDocument(); expect(screen.queryByText('ID / GoTo non trovati')).toBeNull(); expect(screen.queryByText('Righe ambigue')).toBeNull();
+  });
+  test('applicando, ogni valore finisce nella MEV del suo sistema (e non tutti sull\'ultima)', async () => {
+    await mountSame(); await upload(workbookFile({ 'R.26.07': [head, ['143247', 'SP1', 10], ['143247', 'ILP', 20], ['143247', 'SORTING CONTROLLER', 30], ['143247', 'IPER_IPERSUITE', 40]] }));
+    fireEvent.click(await screen.findByRole('button', { name: /Applica 4 righe/ })); await screen.findByText(/Importate 4 righe/); fireEvent.click(screen.getByRole('button', { name: /Salva tutto/ })); await waitFor(() => expect(service_mocks.putReleaseProgress).toHaveBeenCalled());
+    const rows = service_mocks.putReleaseProgress.mock.calls.at(-1)[2].rows; expect(Object.fromEntries(Object.entries(rows).map(([id, v]) => [id, v.requisito]))).toEqual({ 12: 10, 54: 20, 55: 30, 56: 40 });
+  });
+  test('l\'ordine delle righe nel file non conta', async () => {
+    await mountSame(); await upload(workbookFile({ 'R.26.07': [head, ['143247', 'IPER_IPERSUITE', 40], ['143247', 'SP1', 10], ['143247', 'ILP', 20], ['143247', 'SORTING CONTROLLER', 30]] }));
+    fireEvent.click(await screen.findByRole('button', { name: /Applica 4 righe/ })); await screen.findByText(/Importate 4 righe/); fireEvent.click(screen.getByRole('button', { name: /Salva tutto/ })); await waitFor(() => expect(service_mocks.putReleaseProgress).toHaveBeenCalled());
+    const rows = service_mocks.putReleaseProgress.mock.calls.at(-1)[2].rows; expect(Object.fromEntries(Object.entries(rows).map(([id, v]) => [id, v.requisito]))).toEqual({ 12: 10, 54: 20, 55: 30, 56: 40 });
+  });
+  test('il sistema scritto in modo un po\' diverso («iper/ipersuite») si riconosce lo stesso', async () => {
+    await mountSame(); await upload(workbookFile({ 'R.26.07': [head, ['143247', 'iper/ipersuite', 40], ['143247', 'Sorting Controller', 30]] })); expect(await screen.findByText(/Applica 2 righe/)).toBeInTheDocument();
+  });
+  test('se nel file manca il sistema le righe ripetute NON vengono assegnate a caso: sono segnalate come ambigue, con le MEV candidate e il rimedio', async () => {
+    await mountSame(); await upload(workbookFile({ 'R.26.07': [['GOTO', 'Requisito'], ['143247', 10], ['143247', 20]] }));
+    expect(await screen.findByText('Anteprima Import Excel')).toBeInTheDocument(); expect(screen.getByText(/Applica 0 righe/)).toBeInTheDocument(); expect(screen.getByText('Righe ambigue')).toBeInTheDocument();
+    const lines = screen.getAllByTestId('ambiguous-line'); expect(lines).toHaveLength(2); expect(lines[0]).toHaveTextContent('lo stesso GoTo è su più MEV'); ['SP1 (id 12)', 'ILP (id 54)', 'SORTING CONTROLLER (id 55)', 'IPER_IPERSUITE (id 56)'].forEach(c => expect(lines[0]).toHaveTextContent(c));
+    expect(screen.getByText(/aggiungi al file la colonna «ID_MEV»/)).toBeInTheDocument();
+  });
+  test('con la colonna ID_MEV nel file le righe ripetute si abbinano anche senza sistema', async () => {
+    await mountSame(); await upload(workbookFile({ 'R.26.07': [['ID_MEV', 'GOTO', 'Requisito'], [54, '143247', 20], [56, '143247', 40]] })); expect(await screen.findByText(/Applica 2 righe/)).toBeInTheDocument(); expect(screen.queryByText('Righe ambigue')).toBeNull();
+  });
+  test('un sistema che nessuna di quelle MEV ha è ambiguo con il motivo giusto, non assegnato a un sistema qualsiasi', async () => {
+    await mountSame(); await upload(workbookFile({ 'R.26.07': [head, ['143247', 'SAP LES', 10]] })); await screen.findByText('Anteprima Import Excel'); expect(screen.getByTestId('ambiguous-line')).toHaveTextContent('nessuna MEV con quel GoTo ha quel sistema'); expect(screen.getByText(/Applica 0 righe/)).toBeInTheDocument();
+  });
+  test('una riga ambigua non impedisce di importare le altre del foglio', async () => {
+    await mountSame(); await upload(workbookFile({ 'R.26.07': [head, ['143247', 'SP1', 10], ['143247', '', 99], ['143247', 'ILP', 20]] })); await screen.findByText('Anteprima Import Excel'); expect(screen.getByText(/Applica 2 righe/)).toBeInTheDocument(); expect(screen.getAllByTestId('ambiguous-line')).toHaveLength(1);
+  });
+  test('anche con «Tutte le release» le righe ambigue sono segnalate con il nome del foglio', async () => {
+    await mountSame('__ALL__'); await upload(workbookFile({ 'R.26_07': [['GOTO', 'Requisito'], ['143247', 10]] })); await screen.findByText('Anteprima Import Excel'); expect(screen.getByTestId('ambiguous-line')).toHaveTextContent('(R.26_07)');
+  });
+});
+
+describe('GoTo «TBD» ripetuto anche sullo stesso sistema', () => {
+  const tbd = [
+    { id: 8, excelId: 8, goTo: 'TBD', applicativo: 'SEGUIMI', descrizione: 'Patch Portali Seguimi Post OAM', stato: 'Approvato', releaseExcel: 'R.26.05', importoExcel: 1 },
+    { id: 11, excelId: 11, goTo: 'TBD', applicativo: 'BEP', descrizione: 'Interventi Vari', stato: 'Approvato', releaseExcel: 'R.26.05', importoExcel: 1 },
+    { id: 27, excelId: 27, goTo: 'TBD', applicativo: 'BEP', descrizione: 'Migrazione a github x BEP', stato: 'Approvato', releaseExcel: 'R.26.05', importoExcel: 1 },
+  ];
+  const mountTbd = async () => {
+    Object.keys(service_mocks).forEach(key => delete service_mocks[key]); localStorage.clear(); localStorage.setItem('reportAvanzamenti_release_1', 'R.26.05');
+    service_mocks.getMevList = jest.fn(async () => tbd); service_mocks.getRtiSocieta = jest.fn(async () => []); service_mocks.getReleaseSchedules = jest.fn(async () => ({ records: [{ id: 'a', title: 'R.26.05' }] }));
+    service_mocks.getReleaseProgress = jest.fn(async () => []); service_mocks.putReleaseProgress = jest.fn(async () => ({}));
+    render(<ReportAvanzamentiPage ambienteId="1" role="Admin" roles={['Admin']} />); await screen.findByText('Interventi Vari');
+  };
+  test('con il titolo nel file, ognuna va alla sua MEV anche se hanno lo stesso GoTo e lo stesso sistema', async () => {
+    await mountTbd(); await upload(workbookFile({ 'R.26.05': [['GOTO', 'Sistemi', 'Titolo', 'Requisito'], ['TBD', 'BEP', 'Migrazione a github x BEP', 70], ['TBD', 'BEP', 'Interventi Vari', 30], ['TBD', 'SEGUIMI', 'Patch Portali Seguimi Post OAM', 50]] }));
+    fireEvent.click(await screen.findByRole('button', { name: /Applica 3 righe/ })); await screen.findByText(/Importate 3 righe/); fireEvent.click(screen.getByRole('button', { name: /Salva tutto/ })); await waitFor(() => expect(service_mocks.putReleaseProgress).toHaveBeenCalled());
+    const rows = service_mocks.putReleaseProgress.mock.calls.at(-1)[2].rows; expect(Object.fromEntries(Object.entries(rows).map(([id, v]) => [id, v.requisito]))).toEqual({ 8: 50, 11: 30, 27: 70 });
+  });
+  test('senza il titolo le due righe dello stesso sistema vanno alle due MEV in ordine, mai due volte sulla stessa', async () => {
+    await mountTbd(); await upload(workbookFile({ 'R.26.05': [['GOTO', 'Sistemi', 'Requisito'], ['TBD', 'BEP', 30], ['TBD', 'BEP', 70], ['TBD', 'BEP', 99]] }));
+    expect(await screen.findByText(/Applica 2 righe/)).toBeInTheDocument(); expect(screen.getAllByTestId('ambiguous-line')).toHaveLength(1);
+  });
+});
