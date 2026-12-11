@@ -509,7 +509,7 @@ export default function HomePage({
           <div style={{ fontSize: "clamp(26px,3.5vw,38px)", fontWeight: 800, letterSpacing: "-1px", lineHeight: 1.15, color: T.titleColor }}>
             {getGreeting(fullName, username, gender)}, {fullName?.split(" ")[0] || username}
           </div>
-          <PageManual page="home" homePages={visibleCards.map(card => card.id)} />
+          <PageManual page="home" homePages={visibleCards.map(card => card.id)} role={role} roles={roles} />
           {lastAlign && (
             <div style={{ textAlign: "right", flexShrink: 0 }}>
               <span style={{ fontSize: 12, color: T.textFaint, fontWeight: 500 }}>Ultimo aggiornamento dati</span>

@@ -74,7 +74,7 @@ describe('every «?» on the other pages', () => {
     labels.forEach(label => { expect(source).toContain(label.replace(/[’‘]/g, "'")); expect(HELP[key].lead + HELP[key].steps.join(' ') + (HELP[key].tip || '')).toContain(label.replace(/[’‘]/g, "'").replace(/^Applica$/, 'Applica')); });
   });
   test('each topic of another page points to a chapter of the manual of THAT page (the link works on the page itself)', () => {
-    const owner = { grafici: 'chart', team: 'team', report: 'reportavanzamenti', contratti: 'contratti', consumoTow: 'consumotow', tools: 'tools', archivio: 'superadmin', catalogoOfferto: 'catalogoofferto', gare: 'gara', admin: 'admin', dbconfig: 'dbconfig', mevPagina: 'mev', mevAllineamento: 'mev', mevcapPagina: 'mevcap' };
+    const owner = { grafici: 'chart', team: 'team', teamMember: 'team', report: 'reportavanzamenti', contratti: 'contratti', consumoTow: 'consumotow', tools: 'tools', archivio: 'superadmin', catalogoOfferto: 'catalogoofferto', gare: 'gara', admin: 'admin', dbconfig: 'dbconfig', mevPagina: 'mev', mevAllineamento: 'mev', mevcapPagina: 'mevcap' };
     Object.entries(owner).forEach(([key, page]) => { const chapters = PAGE_MANUALS[page].chapters.map(c => c.title); expect(chapters.some(t => t === HELP[key].chapter || t.startsWith(HELP[key].chapter))).toBe(true); });
   });
   test('the dangerous operations are named in the help of the page where they live, with «non si annulla / irreversibile»', () => {
@@ -89,6 +89,13 @@ describe('the link «Apri il capitolo completo del manuale →» opens the manua
     const ChartPage = require('./ChartPage').default; render(<><PageManual page="chart" role="Admin" roles={['Admin']} /><ChartPage rows={[]} ambienteId={1} /></>);
     const panel = await opens('Grafici'); fireEvent.click(within(panel).getByRole('button', { name: 'Apri il capitolo completo del manuale →' }));
     expect(document.querySelector('dialog.tow-manual h3')).toHaveTextContent('Leggere i grafici'); expect(document.querySelector('dialog.tow-manual h2')).toHaveTextContent('Grafici');
+  });
+  test('Team, per chi non è amministratore: l\'aiuto «?» e il manuale parlano solo di «Ferie e Permessi» e il link apre il capitolo delle ferie', async () => {
+    global.__svc.getAbsences = jest.fn(async () => ({ from: '2026-01-01', to: '2026-01-31', contract: 'C', kinds: [{ code: 'X', label: 'Giorno intero', weight: 1, group: 'ferie', color: '92D050' }], months: [], customHolidays: [], canEdit: false, me: { status: 'ok', memberId: 1, name: 'Anna' }, rows: [] }));
+    const TeamPage = require('./TeamPage').default; render(<><PageManual page="team" role="Editor" roles={['Editor']} /><TeamPage ambienteId={1} role="Editor" roles={['Editor']} onUnauthorized={() => {}} /></>);
+    const panel = await opens('Ferie e Permessi'); expect(panel.textContent).not.toMatch(/Cerca risorsa|Nuovo membro|Modifica membro|Importa Excel/); expect(panel.textContent).toContain('La mia riga');
+    fireEvent.click(within(panel).getByRole('button', { name: 'Apri il capitolo completo del manuale →' })); expect(document.querySelector('dialog.tow-manual h3')).toHaveTextContent('Ferie e permessi'); expect(document.querySelector('dialog.tow-manual h2')).toHaveTextContent('Ferie e Permessi');
+    expect(document.querySelector('dialog.tow-manual').textContent).not.toContain('Costo al mese');
   });
   test('Team: the manual opens on «Risorse del team»', async () => {
     const TeamPage = require('./TeamPage').default; render(<><PageManual page="team" role="Admin" roles={['Admin']} /><TeamPage ambienteId={1} role="Admin" roles={['Admin']} onUnauthorized={() => {}} /></>);

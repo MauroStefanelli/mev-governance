@@ -55,7 +55,7 @@ describe('«Apri il capitolo completo del manuale»', () => {
   });
   // Which manual each topic belongs to: the Configuratore, Sviluppo, or the manual of the page itself (the page the «?» is on).
   const MANUAL = { devElenco: 'sviluppo', devFonti: 'sviluppo', devSchede: 'sviluppo', devProgetto: 'sviluppo', devConsegna: 'sviluppo', devCodice: 'sviluppo', devVerifica: 'sviluppo',
-    mevPagina: 'mev', mevAllineamento: 'mev', mevcapPagina: 'mevcap', grafici: 'chart', team: 'team', report: 'reportavanzamenti', contratti: 'contratti', consumoTow: 'consumotow', tools: 'tools',
+    mevPagina: 'mev', mevAllineamento: 'mev', mevcapPagina: 'mevcap', grafici: 'chart', team: 'team', teamMember: 'team', report: 'reportavanzamenti', contratti: 'contratti', consumoTow: 'consumotow', tools: 'tools',
     archivio: 'superadmin', catalogoOfferto: 'catalogoofferto', gare: 'gara', admin: 'admin', dbconfig: 'dbconfig' };
   const titlesOf = key => {
     const which = MANUAL[key]; if (!which) { const source = fs.readFileSync(path.join(__dirname, 'ConfiguratorManual.js'), 'utf8'); return [...source.matchAll(/\{ title: '([^']+)'/g)].map(m => m[1]); }

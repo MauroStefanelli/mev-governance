@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import HomePage, { getGreeting } from './HomePage';
 
@@ -43,4 +43,13 @@ describe('la card del Team nella Home', () => {
     const calls = []; show({ role: 'Editor', roles: ['Editor'], onNavigate: id => calls.push(id) }); screen.getByText('Ferie e Permessi').closest('button').click(); expect(calls).toEqual(['team']);
   });
   test('l\'amministratore può nascondere la pagina a un ruolo dalla matrice dei permessi: allora non c\'è nessuna delle due', () => { show({ role: 'Editor', roles: ['Editor'], appPerms: { team: { canView: false, canEdit: false } } }); expect(screen.queryByText('Ferie e Permessi')).toBeNull(); expect(screen.queryByText('Gestione Team')).toBeNull(); });
+});
+
+describe('la guida rapida della Home segue il ruolo', () => {
+  beforeEach(() => { HTMLDialogElement.prototype.showModal = jest.fn(function () { this.setAttribute('open', ''); }); HTMLDialogElement.prototype.close = jest.fn(function () { this.removeAttribute('open'); }); HTMLElement.prototype.scrollTo = jest.fn(); });
+  const teamChapter = () => { fireEvent.click(screen.getByRole('button', { name: /Guida rapida/ })); const nav = document.querySelector('nav[aria-label="Indice del manuale"]'); const entry = [...nav.querySelectorAll('button')].find(b => /Gestione Team|Ferie e Permessi/.test(b.textContent)); fireEvent.click(entry); return { index: nav.textContent, title: document.querySelector('dialog.tow-manual h3').textContent, content: document.querySelector('dialog.tow-manual article').textContent }; };
+  test('chi non è amministratore trova «Ferie e Permessi», senza costi né anagrafica; l\'amministratore «Gestione Team» con la sua descrizione', () => {
+    const view = show({ role: 'Editor', roles: ['Editor'] }); const member = teamChapter(); expect(member.title).toBe('Ferie e Permessi'); expect(member.index).not.toContain('Gestione Team'); expect(member.content).toContain('consulti tutti e modifichi le tue'); expect(member.content).not.toMatch(/anagrafica|costi/i); view.unmount();
+    show({ role: 'Admin', roles: ['Admin'] }); const admin = teamChapter(); expect(admin.title).toBe('Gestione Team'); expect(admin.content).toMatch(/anagrafica e costi/);
+  });
 });

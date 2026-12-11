@@ -91,7 +91,7 @@ describe('what each role reads in the manuals of the real pages', () => {
     expect(textOf('admin', 'Admin')).toContain('la colonna «Modifica» non blocca i pulsanti');
   });
   test('the Team and Charts pages carry the cautions that are true today for a Client, and nobody else gets them', () => {
-    expect(textOf('team', 'Client')).toContain('i comandi di modifica risultano disponibili anche per il tuo ruolo'); expect(textOf('team', 'Admin')).not.toContain('anche per il tuo ruolo');
+    expect(textOf('team', 'Client')).not.toContain('Costo al mese'); expect(textOf('team', 'Client')).toContain('Puoi modificare solo la tua riga'); expect(textOf('team', 'Admin')).not.toContain('anche per il tuo ruolo');
     expect(textOf('chart', 'Client')).toContain('apri prima MEV'); expect(textOf('chart', 'Admin')).not.toContain('apri prima MEV');
     expect(textOf('contratti', 'Client')).toContain('risultano disponibili anche per te'); expect(textOf('contratti', 'Admin')).not.toContain('risultano disponibili anche per te');
   });
@@ -147,5 +147,33 @@ describe('the manual of the header follows the role', () => {
   test('App uses the header manual with the role of the user', () => {
     const app = fs.readFileSync(path.resolve(__dirname, '..', '..', 'App.js'), 'utf8');
     expect(app).toMatch(/<HeaderManual page=\{page\} role=\{role\} roles=\{roles\} \/>/);
+  });
+});
+
+describe('Gestione Team: il manuale dipende da chi lo legge', () => {
+  const ADMINS = ['Admin', 'SuperAdmin']; const OTHERS = ['Client', 'Editor', 'Developer', 'Bid Manager'];
+  const titles = role => chaptersFor('team', role).map(c => c.title);
+  test('gli amministratori hanno anagrafica, costi, accesso all\'app e import dal file ferie', () => {
+    ADMINS.forEach(role => { expect(titles(role)).toEqual(['Risorse del team', 'Aggiungere, modificare, importare', 'Ferie e permessi', 'Esportare e importare le ferie']); const text = textOf('team', role); expect(text).toContain('Costo al mese'); expect(text).toContain('Accesso all’app'); expect(text).toContain('Importa dal file Ferie'); });
+  });
+  test.each(OTHERS)('%s non legge nulla dell\'anagrafica: né costi, né grade, né accesso all\'app, né import', role => {
+    expect(titles(role)).toEqual(['Ferie e permessi', 'Esportare e importare le ferie']); const text = textOf('team', role);
+    ['Costo al giorno', 'Costo al mese', 'Risorse attive', 'Team Destaffato', 'Nuovo membro', 'Modifica membro', 'ADRC', 'COR (€)', 'Accesso all’app', 'Crea account', 'Importa Excel', 'Importa dal file Ferie', 'Elimina risorsa', 'GRADE'].forEach(word => expect(text).not.toContain(word));
+  });
+  test.each(OTHERS)('%s legge che modifica solo la sua riga, che la trova per prima e che la scheda Risorse non è per lui', role => {
+    const text = textOf('team', role); expect(text).toContain('Puoi modificare solo la tua riga'); expect(text).toContain('La mia riga'); expect(text).toContain('riservata agli amministratori'); expect(text).toContain('«⬇ Excel»');
+    expect(text).not.toContain('Apri la scheda «Ferie e permessi» in alto'); expect(text).not.toContain('Admin e SuperAdmin modificano tutte le righe'); expect(text).not.toContain('tu non spunti'.slice(0, 0) + 'Le festività nazionali sono calcolate (anche la Pasquetta); quelle in più, come il patrono della sede o un ponte, le aggiungi con');
+  });
+  test('l\'amministratore non legge le frasi scritte per chi modifica solo la sua riga', () => {
+    ADMINS.forEach(role => { const text = textOf('team', role); expect(text).not.toContain('Puoi modificare solo la tua riga'); expect(text).not.toContain('Per te questa è l’unica parte del Team'); expect(text).toContain('Apri la scheda «Ferie e permessi» in alto'); });
+  });
+  test('il titolo e la presentazione seguono il ruolo, e la Home presenta la card con lo stesso nome della card', () => {
+    const { homeManualChapters } = require('./pageManuals');
+    expect(homeManualChapters(['team'], 'Admin').slice(-1)[0]).toMatchObject({ title: 'Gestione Team' }); expect(homeManualChapters(['team'], 'Editor').slice(-1)[0]).toMatchObject({ title: 'Ferie e Permessi' });
+    expect(homeManualChapters(['team'], 'Editor').slice(-1)[0].steps.join(' ')).not.toMatch(/costi|anagrafica/i); expect(homeManualChapters(['team'], '').slice(-1)[0].title).toBe('Gestione Team');
+  });
+  test('aprendo il manuale della pagina: l\'amministratore lo vede come «Gestione Team», gli altri come «Ferie e Permessi» e senza i costi', () => {
+    open('team', 'Admin', ['Admin']); expect(screen.getByRole('dialog', { name: 'Gestione Team' })).toBeInTheDocument(); cleanup();
+    const dialog = open('team', 'Editor', ['Editor']); expect(screen.getByRole('dialog', { name: 'Ferie e Permessi' })).toBeInTheDocument(); expect(screen.queryByRole('dialog', { name: 'Gestione Team' })).toBeNull(); expect(dialog.textContent).not.toContain('Costo al mese'); expect(dialog.textContent).toContain('Manuale per il ruolo Editor');
   });
 });

@@ -386,7 +386,7 @@ export default function TeamPage({ onUnauthorized, ambienteId, role, roles }) {
 
       {/* ── Page header ── */}
       <div style={{ marginBottom: "24px" }}>
-        <h1 style={{ margin: 0, fontSize: "26px", fontWeight: 800, color: "#0f172a", letterSpacing: "-0.5px", display: "flex", alignItems: "center", gap: 8 }}>{isTeamAdmin ? "Gestione Team" : "Ferie e Permessi"}<HelpHint topic={HELP.team} label="Gestione Team" /></h1>
+        <h1 style={{ margin: 0, fontSize: "26px", fontWeight: 800, color: "#0f172a", letterSpacing: "-0.5px", display: "flex", alignItems: "center", gap: 8 }}>{isTeamAdmin ? "Gestione Team" : "Ferie e Permessi"}<HelpHint topic={isTeamAdmin ? HELP.team : HELP.teamMember} label={isTeamAdmin ? "Gestione Team" : "Ferie e Permessi"} /></h1>
         {isTeamAdmin
           ? <p style={{ margin: "4px 0 0", fontSize: "14px", color: "#94a3b8" }}>{rows.length} risorse totali · {attivi.length} attive · {destaffati.length} destaffate</p>
           : <p style={{ margin: "4px 0 0", fontSize: "14px", color: "#94a3b8" }}>Il calendario di ferie e permessi del team.</p>}
