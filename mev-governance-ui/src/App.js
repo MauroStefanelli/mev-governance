@@ -954,7 +954,7 @@ function App() {
         {page === "chart"             && canViewApp("chart")             && <ChartPage rows={rows} ambienteId={ambienteId} />}
         {page === "contratti_interni" && canViewApp("contratti_interni") && <ContrattiInterniPage onUnauthorized={handleUnauthorized} ambienteId={ambienteId} />}
         {page === "reportavanzamenti" && canViewApp("reportavanzamenti") && (hasRole("Admin", "SuperAdmin", "Editor", "Developer", "Bid Manager") || (role === "Client" && clientPages?.includes("reportavanzamenti"))) && <ReportAvanzamentiPage onUnauthorized={handleUnauthorized} ambienteId={ambienteId} role={role} roles={roles} />}
-        {page === "team"              && canViewApp("team")              && (hasRole("Admin", "SuperAdmin", "Editor", "Developer", "Bid Manager") || (role === "Client" && clientPages?.includes("team")))              && <TeamPage onUnauthorized={handleUnauthorized} ambienteId={ambienteId} />}
+        {page === "team"              && canViewApp("team")              && (hasRole("Admin", "SuperAdmin", "Editor", "Developer", "Bid Manager") || (role === "Client" && clientPages?.includes("team")))              && <TeamPage onUnauthorized={handleUnauthorized} ambienteId={ambienteId} role={role} roles={roles} />}
         {page === "admin"             && hasRole("Admin", "SuperAdmin") && <AdminPage currentRole={role} currentUserId={userId} onThemeChange={theme => { setUserTheme(theme); }} />}
         {page === "dbconfig"          && hasRole("Admin", "SuperAdmin") && <DbConfigPage />}
         {page === "tools"             && canViewApp("tools")             && (hasRole("Admin", "SuperAdmin") || (role === "Client" && clientPages?.includes("tools"))) && <ToolsPage onUnauthorized={handleUnauthorized} />}

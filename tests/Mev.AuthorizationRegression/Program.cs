@@ -39,6 +39,7 @@ await OfferedCatalogRegression.Run(db, Check);
 await InitiativeDeleteRegression.Run(db, Check);
 await MevExportRegression.Run(db, Check);
 await AbsenceRegression.Run(db, Check);
+await TeamAccessRegression.Run(db, Check);
 StartupSqlRegression.Run(Check);
 if (args.Contains("--workspace-only")) { Console.WriteLine($"Workspace checks passed: {checks}"); return; }
 var user = new AppUser { Username = "operator", Role = "Admin" };

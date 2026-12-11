@@ -115,6 +115,75 @@ public class TeamController : BaseController
         return Ok(new { imported = rows.Count, kept = kept.Count, removed = gone.Count });
     }
 
+    // ── Accesso all'app per un membro del Team ───────────────────────────────
+    // «Crea l'account e associalo a questo contratto»: un solo passo, in una transazione (o ci sono l'account E l'associazione, o non c'e' niente).
+    // Cosi' chi crea un membro non deve passare da «Gestione Utenti» e poi da «Gestione Contratti».
+    public record GrantAccessRequest(string? Username, string? Password, string? AccountRole, string[]? ContractRoles);
+    static readonly string[] AccountRoles = { "Editor", "Admin", "Client", "Developer" };       // SuperAdmin non si assegna da qui: ha accesso a tutto e si sceglie in Gestione Utenti
+
+    [HttpGet("{id:int}/access")]
+    [Authorize(Policy = "AdminOrSuper")]
+    public IActionResult GetAccess(int id)
+    {
+        var environment = GetAmbienteId(); var member = _db.TeamMembers.FirstOrDefault(t => t.Id == id && t.AmbienteId == environment);
+        if (member == null) return NotFound();
+        var email = Services.AbsenceCalendar.NormalizeEmail(member.Email);
+        var accounts = email == null ? new List<AppUser>() : _db.Users.AsEnumerable().Where(u => Services.AbsenceCalendar.NormalizeEmail(u.Email) == email).ToList();
+        var linked = accounts.Select(u => new { u.Id, u.Username, u.FullName, u.Role, linked = _db.UserAmbienti.Any(x => x.UserId == u.Id && x.AmbienteId == environment), roles = Services.ContractRoles.Read(_db.UserAmbienti.Where(x => x.UserId == u.Id && x.AmbienteId == environment).Select(x => x.Ruolo).FirstOrDefault()) }).ToList();
+        return Ok(new { memberId = member.Id, name = member.Risorsa, email = member.Email, hasEmail = email != null, accounts = linked, suggestedUsername = SuggestUsername(member.Risorsa, member.Email) });
+    }
+
+    [HttpPost("{id:int}/access")]
+    [Authorize(Policy = "AdminOrSuper")]
+    public IActionResult GrantAccess(int id, [FromBody] GrantAccessRequest request)
+    {
+        var environment = GetAmbienteId();
+        var member = _db.TeamMembers.FirstOrDefault(t => t.Id == id && t.AmbienteId == environment);
+        if (member == null) return NotFound(new { message = "Risorsa non trovata in questo contratto." });
+        if (!_db.Ambienti.Any(a => a.Id == environment && a.IsActive)) return BadRequest(new { message = "Il contratto attivo non è disponibile." });
+        var email = Services.AbsenceCalendar.NormalizeEmail(member.Email);
+        if (email == null) return BadRequest(new { message = "Per creare l'accesso la risorsa deve avere un'e-mail valida: è quella che collega l'account alle sue ferie." });
+        var roles = (request.ContractRoles ?? Array.Empty<string>()).Where(r => !string.IsNullOrWhiteSpace(r)).Distinct().ToArray();
+        if (roles.Length == 0 || roles.Any(r => !Services.ContractRoles.Allowed.Contains(r))) return BadRequest(new { message = "Scegli almeno un ruolo nel contratto tra: " + string.Join(", ", Services.ContractRoles.Allowed) + "." });
+        // un Admin non puo' dare a un altro piu' potere di quanto ne abbia: i ruoli nel contratto che aprono le funzioni di amministrazione li da' solo il SuperAdmin
+        if (!User.IsInRole("SuperAdmin") && roles.Contains("Admin")) return StatusCode(403, new { message = "Il ruolo Admin nel contratto può darlo solo un SuperAdmin." });
+
+        var existing = _db.Users.AsEnumerable().Where(u => Services.AbsenceCalendar.NormalizeEmail(u.Email) == email).ToList();
+        if (existing.Count > 1) return Conflict(new { message = "Più account hanno la stessa e-mail: correggi gli account in Gestione Utenti prima di associarli." });
+        using var tx = _db.Database.BeginTransaction();
+        AppUser account; var created = false;
+        if (existing.Count == 1)
+        {
+            account = existing[0];
+            if (account.Role == "SuperAdmin" || _db.UserRoles.Any(r => r.UserId == account.Id && r.Role == "SuperAdmin")) return BadRequest(new { message = "L'account di questa e-mail è un SuperAdmin: ha già accesso a tutti i contratti." });
+        }
+        else
+        {
+            var username = (request.Username ?? "").Trim(); var password = request.Password ?? ""; var accountRole = string.IsNullOrWhiteSpace(request.AccountRole) ? "Editor" : request.AccountRole.Trim();
+            if (username.Length < 3 || username.Length > 60 || username.Any(char.IsWhiteSpace)) return BadRequest(new { message = "Il nome utente deve avere da 3 a 60 caratteri, senza spazi." });
+            if (password.Length < 8) return BadRequest(new { message = "La password iniziale deve avere almeno 8 caratteri." });
+            if (!AccountRoles.Contains(accountRole)) return BadRequest(new { message = "Ruolo dell'account non valido. Valori: " + string.Join(", ", AccountRoles) + "." });
+            if (!User.IsInRole("SuperAdmin") && accountRole == "Admin") return StatusCode(403, new { message = "Il ruolo Admin per l'account può darlo solo un SuperAdmin." });
+            if (_db.Users.Any(u => u.Username == username)) return Conflict(new { message = $"Il nome utente «{username}» esiste già: scegline un altro." });
+            account = new AppUser { Username = username, FullName = member.Risorsa, Email = email, Role = accountRole, IsActive = true, SendEmail = false, PasswordHash = BCrypt.Net.BCrypt.HashPassword(password) };
+            _db.Users.Add(account); _db.SaveChanges(); created = true;
+        }
+        var link = _db.UserAmbienti.FirstOrDefault(x => x.UserId == account.Id && x.AmbienteId == environment);
+        var alreadyLinked = link != null;
+        if (link == null) _db.UserAmbienti.Add(new UserAmbiente { UserId = account.Id, AmbienteId = environment, Ruolo = Services.ContractRoles.Store(roles) });
+        else link.Ruolo = Services.ContractRoles.Store(roles);
+        _db.SaveChanges(); tx.Commit();
+        return Ok(new { userId = account.Id, username = account.Username, createdAccount = created, alreadyLinked, contractRoles = roles });
+    }
+
+    static string SuggestUsername(string? name, string? email)
+    {
+        var fromMail = (email ?? "").Split('@')[0].Trim().ToLowerInvariant();
+        if (fromMail.Length >= 3 && !fromMail.Any(char.IsWhiteSpace)) return fromMail;
+        var words = Services.AbsenceCalendar.NameKey(name).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return string.Join('.', words);
+    }
+
     // ── Helper ────────────────────────────────────────────────────────────────
     // L'email si salva pulita (minuscola, senza spazi). Se quello che c'e' scritto non e' un indirizzo, resta com'e' (solo senza spazi ai bordi): non si cancella un dato.
     private static string? StoredEmail(string? value) => Services.AbsenceCalendar.NormalizeEmail(value) ?? (string.IsNullOrWhiteSpace(value) ? null : value.Trim());

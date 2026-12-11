@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback } from "react";
 import { fmtItIT } from '../utils';
 import * as XLSX from "xlsx";
 import AbsencesPanel from "../team/AbsencesPanel";
+import TeamAccessSection from "../team/TeamAccessSection";
 import { getTeam, createTeamMember, updateTeamMember, deleteTeamMember, importTeam } from "../services/mevService";
 import HelpHint from "../configuratore/HelpHint";
 import { HELP } from "../configuratore/helpTopics";
@@ -124,7 +125,7 @@ function Badge({ children, color = "#6b7280", bg = "#f3f4f6" }) {
 }
 
 // ── Modale add/edit ────────────────────────────────────────────────────────────
-function MemberModal({ initial, onClose, onSave, onDelete }) {
+function MemberModal({ initial, onClose, onSave, onDelete, canGrantAccess, onUnauthorized, onCreatedAndOpen }) {
   const [form, setForm] = useState(() => initial ? {
     ...EMPTY_FORM, ...initial,
     adrc: initial.adrc != null ? String(Number(initial.adrc).toFixed(2)).replace(".", ",") : "",
@@ -147,7 +148,12 @@ function MemberModal({ initial, onClose, onSave, onDelete }) {
       dataIngresso: form.dataIngresso || null,
       dataUscita:   form.dataUscita   || null,
     };
-    try { await onSave(payload); onClose(); }
+    try {
+      const saved = await onSave(payload);
+      // Un membro NUOVO: la scheda resta aperta sul membro appena creato, cosi' si puo' subito dargli l'accesso all'app
+      if (!initial && canGrantAccess && saved?.id) { onCreatedAndOpen?.(saved); return; }
+      onClose();
+    }
     catch (e) { alert(`Errore: ${e.message}`); }
     finally { setSaving(false); }
   };
@@ -191,11 +197,12 @@ function MemberModal({ initial, onClose, onSave, onDelete }) {
             <h3 style={{ margin: 0, fontSize: "18px", fontWeight: 800, color: "#0f172a" }}>{initial ? "Modifica membro" : "Nuovo membro"}</h3>
             <p style={{ margin: "2px 0 0", fontSize: "13px", color: "#94a3b8" }}>{initial ? "Aggiorna i dati della risorsa" : "Aggiungi una nuova risorsa al team"}</p>
           </div>
-          <button onClick={onClose} style={{ background: "#f1f5f9", border: "none", borderRadius: "8px", width: "32px", height: "32px", fontSize: "18px", cursor: "pointer", color: "#64748b", display: "flex", alignItems: "center", justifyContent: "center" }}>×</button>
+          <button onClick={onClose} aria-label="Chiudi" title="Chiudi" style={{ background: "#f1f5f9", border: "none", borderRadius: "8px", width: "32px", height: "32px", fontSize: "18px", cursor: "pointer", color: "#64748b", display: "flex", alignItems: "center", justifyContent: "center" }}>×</button>
         </div>
         <div style={{ display: "flex", flexWrap: "wrap", gap: "12px" }}>
           {ALL_FORM_COLS.map(col => <Field key={col.key} col={col} />)}
         </div>
+        {canGrantAccess && <TeamAccessSection member={initial ? { id: initial.id, email: initial.email } : null} onUnauthorized={onUnauthorized} />}
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", marginTop: "24px", paddingTop: "20px", borderTop: "1px solid #f1f5f9" }}>
           <div>
             {initial && onDelete && (
@@ -268,7 +275,9 @@ const thSt = () => ({ padding: "10px 10px", textAlign: "left", fontWeight: 700, 
 const tdSt = () => ({ padding: "9px 10px", fontSize: "13px", color: "#1e293b", borderBottom: "1px solid #f1f5f9", verticalAlign: "middle" });
 
 // ── Pagina principale ──────────────────────────────────────────────────────────
-export default function TeamPage({ onUnauthorized, ambienteId }) {
+export default function TeamPage({ onUnauthorized, ambienteId, role, roles }) {
+  // Chi puo' creare un accesso: Admin e SuperAdmin (il server lo ricontrolla: qui si evita solo di mostrare una sezione che darebbe 403)
+  const canGrantAccess = [role, ...(Array.isArray(roles) ? roles : [])].some(r => r === "Admin" || r === "SuperAdmin");
   const [rows, setRows]               = useState([]);
   const [loading, setLoading]         = useState(true);
   const [search, setSearch]           = useState("");
@@ -308,10 +317,10 @@ export default function TeamPage({ onUnauthorized, ambienteId }) {
     if (modal.mode === "create") {
       const created = await createTeamMember(form);
       setRows(prev => [...prev, created].sort((a, b) => a.risorsa.localeCompare(b.risorsa)));
-    } else {
-      const updated = await updateTeamMember(modal.row.id, form);
-      setRows(prev => prev.map(r => r.id === modal.row.id ? updated : r));
+      return created;
     }
+    const updated = await updateTeamMember(modal.row.id, form);
+    setRows(prev => prev.map(r => r.id === modal.row.id ? updated : r));
   };
 
   const handleDelete = async (row) => {
@@ -464,7 +473,7 @@ export default function TeamPage({ onUnauthorized, ambienteId }) {
       {/* ── Modale ── */}
       </div>
 
-      {modal && <MemberModal initial={modal.mode === "edit" ? modal.row : null} onClose={() => setModal(null)} onSave={handleSave} onDelete={modal.mode === "edit" ? (r) => { setModal(null); setConfirmDelete(r); } : null} />}
+      {modal && <MemberModal key={modal.mode + (modal.row?.id ?? "new")} initial={modal.mode === "edit" ? modal.row : null} onClose={() => setModal(null)} onSave={handleSave} canGrantAccess={canGrantAccess} onUnauthorized={onUnauthorized} onCreatedAndOpen={created => setModal({ mode: "edit", row: created })} onDelete={modal.mode === "edit" ? (r) => { setModal(null); setConfirmDelete(r); } : null} />}
 
       {/* ── Conferma eliminazione ── */}
       {confirmDelete && (

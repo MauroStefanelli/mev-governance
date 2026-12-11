@@ -4,7 +4,7 @@ import '@testing-library/jest-dom';
 import TeamPage from '../pages/TeamPage';
 import * as service from '../services/mevService';
 
-jest.mock('../services/mevService', () => ({ getTeam: jest.fn(), createTeamMember: jest.fn(), updateTeamMember: jest.fn(), deleteTeamMember: jest.fn(), importTeam: jest.fn(), getAbsences: jest.fn(), setAbsenceDay: jest.fn(), setAbsenceRange: jest.fn(), addTeamHoliday: jest.fn(), deleteTeamHoliday: jest.fn(), downloadAbsencesExcel: jest.fn(), previewAbsenceImport: jest.fn(), applyAbsenceImport: jest.fn() }));
+jest.mock('../services/mevService', () => ({ getTeam: jest.fn(), createTeamMember: jest.fn(), updateTeamMember: jest.fn(), deleteTeamMember: jest.fn(), importTeam: jest.fn(), getAbsences: jest.fn(), setAbsenceDay: jest.fn(), setAbsenceRange: jest.fn(), addTeamHoliday: jest.fn(), deleteTeamHoliday: jest.fn(), downloadAbsencesExcel: jest.fn(), previewAbsenceImport: jest.fn(), applyAbsenceImport: jest.fn(), getTeamMemberAccess: jest.fn(), grantTeamMemberAccess: jest.fn() }));
 const team = [{ id: 1, risorsa: 'Anna Rossi', ambito: 'Collaudo', cor: 100, percImpegno: 100 }, { id: 2, risorsa: 'Luca Verdi', ambito: 'PM', cor: 100, percImpegno: 100, dataUscita: '2020-01-31' }, { id: 3, risorsa: 'Mario Neri', ambito: 'PM', cor: 100, percImpegno: 100 }];
 beforeEach(() => {
   localStorage.clear(); Object.values(service).forEach(fn => fn.mockReset?.());
@@ -27,4 +27,45 @@ test('a Ferie e permessi arrivano solo le risorse ATTIVE (chi è uscito non si p
 });
 test('i tasti delle due schede hanno una dimensione adatta al tocco e un nome accessibile', async () => {
   render(<TeamPage ambienteId={1} onUnauthorized={() => {}} />); const tab = await screen.findByRole('tab', { name: 'Ferie e permessi' }); expect(tab).toHaveAttribute('aria-controls', 'team-panel-ferie'); expect(tab.className).toContain('abs-tab');
+});
+
+// ---------------------------------------------------------------- accesso all'app dalla scheda del membro
+describe('accesso all\'app dalla scheda del Team', () => {
+  const risorsaField = () => screen.getByText(/^Risorsa/, { selector: 'label' }).parentElement.querySelector('input');
+  const access = { memberId: 1, name: 'Anna Rossi', email: 'anna.rossi@capgemini.com', hasEmail: true, accounts: [], suggestedUsername: 'anna.rossi' };
+  beforeEach(() => {
+    service.getTeamMemberAccess.mockResolvedValue(access); service.grantTeamMemberAccess.mockResolvedValue({ userId: 3, username: 'anna.rossi', createdAccount: true, contractRoles: ['Editor'] });
+    service.createTeamMember.mockResolvedValue({ id: 99, risorsa: 'Nuova Persona', ambito: 'PM', cor: 100, percImpegno: 100, email: 'nuova@capgemini.com' }); service.updateTeamMember.mockImplementation(async (id, body) => ({ id, ...body }));
+  });
+  const render2 = (props = {}) => render(<TeamPage ambienteId={1} onUnauthorized={() => {}} role="Admin" roles={['Admin']} {...props} />);
+  const openMember = async name => { render2(); fireEvent.click(await screen.findByText(name)); };
+
+  test('aprendo un membro esistente un Admin vede «Accesso all\'app»', async () => { await openMember('Anna Rossi'); expect(await screen.findByRole('region', { name: 'Accesso all\'app' })).toBeInTheDocument(); await waitFor(() => expect(service.getTeamMemberAccess).toHaveBeenCalledWith(1)); });
+  test('un SuperAdmin la vede', async () => { render(<TeamPage ambienteId={1} onUnauthorized={() => {}} role="SuperAdmin" roles={['SuperAdmin']} />); fireEvent.click(await screen.findByText('Anna Rossi')); expect(await screen.findByRole('region', { name: 'Accesso all\'app' })).toBeInTheDocument(); });
+  test.each([['Editor'], ['Developer'], ['Bid Manager'], ['Client']])('un %s non vede la sezione e il server non viene interrogato', async role => {
+    render(<TeamPage ambienteId={1} onUnauthorized={() => {}} role={role} roles={[role]} />); fireEvent.click(await screen.findByText('Anna Rossi')); await screen.findByText('Modifica membro'); expect(screen.queryByRole('region', { name: 'Accesso all\'app' })).toBeNull(); expect(service.getTeamMemberAccess).not.toHaveBeenCalled();
+  });
+  test('un Admin per ruolo di contratto (non nell\'account) la vede', async () => { render(<TeamPage ambienteId={1} onUnauthorized={() => {}} role="Editor" roles={['Editor', 'Admin']} />); fireEvent.click(await screen.findByText('Anna Rossi')); expect(await screen.findByRole('region', { name: 'Accesso all\'app' })).toBeInTheDocument(); });
+  test('in un NUOVO membro la sezione dice di salvare prima', async () => { render2(); fireEvent.click(await screen.findByRole('button', { name: /Nuovo membro/ })); expect(await screen.findByText(/Salva prima il membro/)).toBeInTheDocument(); expect(service.getTeamMemberAccess).not.toHaveBeenCalled(); });
+  test('salvando un nuovo membro la scheda NON si chiude: si apre sul membro creato, con la sezione pronta a creare l\'accesso', async () => {
+    render2(); fireEvent.click(await screen.findByRole('button', { name: /Nuovo membro/ })); fireEvent.change(risorsaField(), { target: { value: 'Nuova Persona' } }); fireEvent.click(screen.getByRole('button', { name: 'Salva' }));
+    await waitFor(() => expect(service.createTeamMember).toHaveBeenCalled()); expect(await screen.findByText('Modifica membro')).toBeInTheDocument(); await waitFor(() => expect(service.getTeamMemberAccess).toHaveBeenCalledWith(99)); expect(await screen.findByRole('button', { name: 'Crea account e associa al contratto' })).toBeInTheDocument();
+    expect(screen.getByText('Nuova Persona', { selector: 'td, td *' })).toBeInTheDocument();
+  });
+  test('per chi non può creare accessi, salvare un nuovo membro chiude la scheda come prima', async () => {
+    render(<TeamPage ambienteId={1} onUnauthorized={() => {}} role="Editor" roles={['Editor']} />); fireEvent.click(await screen.findByRole('button', { name: /Nuovo membro/ })); fireEvent.change(risorsaField(), { target: { value: 'Nuova Persona' } }); fireEvent.click(screen.getByRole('button', { name: 'Salva' }));
+    await waitFor(() => expect(service.createTeamMember).toHaveBeenCalled()); await waitFor(() => expect(screen.queryByText('Nuovo membro')).toBeNull()); expect(screen.queryByText('Modifica membro')).toBeNull();
+  });
+  test('modificando un membro esistente «Salva» chiude la scheda come prima', async () => { await openMember('Anna Rossi'); await screen.findByRole('region', { name: 'Accesso all\'app' }); fireEvent.click(screen.getByRole('button', { name: 'Salva' })); await waitFor(() => expect(service.updateTeamMember).toHaveBeenCalled()); await waitFor(() => expect(screen.queryByText('Modifica membro')).toBeNull()); });
+  test('l\'intero percorso: apre il membro, crea l\'account, e il server riceve membro, nome utente, password e ruoli', async () => {
+    await openMember('Anna Rossi'); fireEvent.click(await screen.findByRole('button', { name: 'Crea account e associa al contratto' })); fireEvent.change(screen.getByLabelText(/Password iniziale/), { target: { value: 'Password1!' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Crea account e associa' })); await waitFor(() => expect(service.grantTeamMemberAccess).toHaveBeenCalledWith(1, { username: 'anna.rossi', password: 'Password1!', accountRole: 'Editor', contractRoles: ['Editor'] }));
+    expect(await screen.findByText(/creato e associato al contratto/)).toBeInTheDocument();
+  });
+  test('scrivere nel campo E-mail della scheda non ricarica l\'accesso a ogni lettera: conta l\'e-mail già salvata', async () => {
+    await openMember('Anna Rossi'); await screen.findByRole('region', { name: 'Accesso all\'app' }); await waitFor(() => expect(service.getTeamMemberAccess).toHaveBeenCalledTimes(1));
+    const email = screen.getByText(/^E-mail/, { selector: 'label' }).parentElement.querySelector('input'); ['a', 'an', 'ann', 'anna@'].forEach(value => fireEvent.change(email, { target: { value } }));
+    await new Promise(resolve => setTimeout(resolve, 50)); expect(service.getTeamMemberAccess).toHaveBeenCalledTimes(1);
+  });
+  test('aprendo un altro membro la sezione si ricarica per quel membro', async () => { await openMember('Anna Rossi'); await waitFor(() => expect(service.getTeamMemberAccess).toHaveBeenCalledWith(1)); fireEvent.click(screen.getByRole('button', { name: 'Chiudi' })); fireEvent.click(await screen.findByText('Mario Neri')); await waitFor(() => expect(service.getTeamMemberAccess).toHaveBeenCalledWith(3)); });
 });

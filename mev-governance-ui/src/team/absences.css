@@ -71,3 +71,20 @@
 .abs-tab[aria-selected="true"] { color: #1f3864; border-bottom-color: #1f5fbf; } .abs-tab:focus-visible { outline: 3px solid #75a7f7; outline-offset: -3px; }
 @media (max-width: 760px) { .abs-tools { margin-left: 0; width: 100%; } .abs-two { grid-template-columns: 1fr; } .abs-grid .abs-name { min-width: 130px; max-width: 150px; font-size: 11.5px; } .abs-btn, .abs-chip, .abs-kind { min-height: 44px; } .abs-modal { padding: 14px; } }
 @media (prefers-reduced-motion: reduce) { .abs * { transition: none !important; } }
+
+/* «Accesso all'app» nella scheda di un membro del Team */
+.tas { margin: 18px 0 0; padding: 14px 16px; border: 1px solid #dce4ef; border-radius: 12px; background: #f8faff; font: 400 13px/1.5 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: #243247; }
+.tas h4 { margin: 0 0 6px; font-size: 14px; color: #1f3864; } .tas-muted { margin: 4px 0 8px; color: #64748b; }
+.tas-warn { margin: 6px 0; padding: 8px 10px; border-radius: 8px; background: #fff4dc; border: 1px solid #f0d9a0; color: #7a4b00; }
+.tas-ok { margin: 6px 0; padding: 8px 10px; border-radius: 8px; background: #e6f6ec; border: 1px solid #b7e0c6; color: #166534; }
+.tas-error { margin: 6px 0; padding: 8px 10px; border-radius: 8px; background: #fdecec; border: 1px solid #f3b7b7; color: #9b1c1c; }
+.tas-list { margin: 6px 0 8px; padding-left: 18px; }
+.tas-form { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; } .tas-form label { display: flex; flex-direction: column; gap: 3px; font-weight: 600; font-size: 12.5px; }
+.tas-form input[type="text"], .tas-form input:not([type]), .tas-form input[type="password"], .tas-form select { min-height: 38px; padding: 6px 10px; border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; font: inherit; width: 100%; box-sizing: border-box; }
+.tas-form small { color: #64748b; margin-top: -2px; } .tas-pw { display: flex; gap: 6px; } .tas-pw button { min-width: 44px; border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; cursor: pointer; }
+.tas-form fieldset { border: 1px solid #dce4ef; border-radius: 8px; padding: 8px 12px; margin: 4px 0; } .tas-form legend { padding: 0 6px; font-weight: 700; font-size: 12.5px; }
+.tas-check { flex-direction: row !important; align-items: flex-start; gap: 8px !important; font-weight: 500 !important; min-height: 32px; } .tas-check input { width: 18px; height: 18px; margin-top: 2px; flex: none; }
+.tas-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; margin-top: 6px; }
+.tas-btn { min-height: 40px; padding: 7px 16px; border-radius: 9px; border: 1px solid #cbd5e1; background: #fff; color: #1e3a5f; font: 600 13px/1.2 inherit; cursor: pointer; } .tas-btn:hover:not(:disabled) { background: #eef3fa; } .tas-btn:disabled { opacity: .5; cursor: not-allowed; }
+.tas-primary { background: #1f5fbf; border-color: #1f5fbf; color: #fff; } .tas-primary:hover:not(:disabled) { background: #174a96; }
+.tas :focus-visible { outline: 3px solid #75a7f7; outline-offset: 2px; }

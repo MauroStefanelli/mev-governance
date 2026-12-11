@@ -1841,3 +1841,18 @@ export const downloadAbsencesExcel = async (from, to) => {
   if (!r.ok) await absenceFail(r, "Esportazione non riuscita");
   saveBlob(await r.blob(), fileNameFrom(r, `Ferie e permessi ${from.slice(0, 7).replace("-", "")}-${to.slice(0, 7).replace("-", "")}.xlsx`));
 };
+
+// ── Team · accesso all'app per un membro (account + contratto in un passo) ───
+const teamAccessFail = async (r, fallback) => { const body = await r.json().catch(() => ({})); const error = new Error(body.message || `${fallback} (${r.status})`); error.status = r.status; throw error; };
+export const getTeamMemberAccess = async (id) => {
+  const r = await fetchWithRefresh(`${API_BASE_URL}/api/team/${id}/access`, { headers: authHeaders() });
+  if (r.status === 401) throw new Error("401");
+  if (!r.ok) await teamAccessFail(r, "Accesso non leggibile");
+  return r.json();
+};
+export const grantTeamMemberAccess = async (id, { username, password, accountRole, contractRoles }) => {
+  const r = await fetchWithRefresh(`${API_BASE_URL}/api/team/${id}/access`, { method: "POST", headers: authHeaders(), body: JSON.stringify({ username, password, accountRole, contractRoles }) });
+  if (r.status === 401) throw new Error("401");
+  if (!r.ok) await teamAccessFail(r, "Accesso non creato");
+  return r.json();
+};
