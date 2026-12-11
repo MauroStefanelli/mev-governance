@@ -13,7 +13,6 @@ import {
   updateUser,
   setUserRoles,
   setUserTheme,
-  resetAll,
   getClientPages,
   setClientPages,
   getClientContratti,
@@ -163,7 +162,7 @@ function EyeIcon({ visible }) {
 
 function AdminPage({ currentRole, currentUserId, onThemeChange }) {
   const [users, setUsers] = useState([]);
-  const [form, setForm] = useState({ username: "", fullName: "", email: "", password: "", role: "Editor" });
+  const [form, setForm] = useState({ username: "", fullName: "", email: "", password: "", role: "Editor", gender: "" });
   const [newPasswords, setNewPasswords] = useState({});
   const [showFormPassword, setShowFormPassword] = useState(false);
   const [showRowPassword, setShowRowPassword] = useState({});
@@ -172,7 +171,6 @@ function AdminPage({ currentRole, currentUserId, onThemeChange }) {
   const [accessLogModal, setAccessLogModal] = useState(null); // { userId, username, fullName, logs: [] }
   const [accessLogLoading, setAccessLogLoading] = useState(false);
   const [savingRole, setSavingRole] = useState({}); // { [userId]: true/false }
-  const [resetting, setResetting] = useState(false);
   const [permessiModal, setPermessiModal] = useState(null); // { user }
   const [editModal, setEditModal] = useState(null); // { id, username, fullName, email }
   const [editSaving, setEditSaving] = useState(false);
@@ -225,7 +223,7 @@ function AdminPage({ currentRole, currentUserId, onThemeChange }) {
     setError("");
     try {
       await createUser(form);
-      setForm({ username: "", fullName: "", email: "", password: "", role: "Editor" });
+      setForm({ username: "", fullName: "", email: "", password: "", role: "Editor", gender: "" });
       setShowFormPassword(false);
       notify("Utente creato");
       loadUsers();
@@ -366,36 +364,15 @@ function AdminPage({ currentRole, currentUserId, onThemeChange }) {
         username: editModal.username,
         fullName: editModal.fullName,
         email: editModal.email,
+        gender: editModal.gender || "",
       });
-      setUsers((prev) => prev.map((u) => u.id === editModal.id ? { ...u, username: result.username, fullName: result.fullName, email: result.email } : u));
+      setUsers((prev) => prev.map((u) => u.id === editModal.id ? { ...u, username: result.username, fullName: result.fullName, email: result.email, gender: result.gender || null } : u));
       setEditModal(null);
       notify("Utente aggiornato");
     } catch (err) {
       setError(err.message || "Errore salvataggio utente");
     } finally {
       setEditSaving(false);
-    }
-  };
-
-  const handleResetAll = async () => {
-    if (!window.confirm(
-      "ATTENZIONE: questa operazione è irreversibile.\n\n" +
-      "Verranno eliminati:\n" +
-      "  • tutte le righe MEV\n" +
-      "  • tutti i dati ConsumoTow (contratti + TOW + buoni consegna)\n" +
-      "I contatori ID verranno azzerati.\n\n" +
-      "RTI & SUBCO, Ordini e Verbali NON verranno toccati.\n\n" +
-      "Continuare?"
-    )) return;
-    setResetting(true);
-    setError("");
-    try {
-      const result = await resetAll();
-      notify(result.message || "Reset completato");
-    } catch (err) {
-      setError(err.message || "Errore durante il reset");
-    } finally {
-      setResetting(false);
     }
   };
 
@@ -506,6 +483,13 @@ function AdminPage({ currentRole, currentUserId, onThemeChange }) {
               <option value="Client">Client</option>
               <option value="Developer">Developer</option>
               <option value="SuperAdmin">SuperAdmin</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="new-gender" style={{ display: "block", fontSize: "12px", marginBottom: "7px", fontWeight: 600, color: "#526079" }}>Genere</label>
+            <select id="new-gender" value={form.gender} onChange={(e) => setForm((p) => ({ ...p, gender: e.target.value }))}
+              style={{ padding: "10px 12px", border: "1px solid #cfd9e6", borderRadius: "9px", fontSize: "13px", background: "#fff", color: "#243247", width: "130px" }}>
+              <option value="">Non indicato</option><option value="F">Femminile</option><option value="M">Maschile</option>
             </select>
           </div>
           <button type="submit" style={{ padding: "10px 22px", minHeight: "40px", background: "#2563eb", color: "white", border: "1px solid #2563eb", borderRadius: "10px", cursor: "pointer", fontWeight: 600, boxShadow: "0 3px 8px rgba(37,99,235,0.16)" }}>
@@ -652,7 +636,7 @@ function AdminPage({ currentRole, currentUserId, onThemeChange }) {
                     API Key: {u.aiKeyEnabled ? "Sì" : "No"}
                   </button>
                   <button
-                    onClick={() => setEditModal({ id: u.id, username: u.username, fullName: u.fullName || "", email: u.email || "" })}
+                    onClick={() => setEditModal({ id: u.id, username: u.username, fullName: u.fullName || "", email: u.email || "", gender: u.gender || "" })}
                     style={{ ...actionStyle, background: "#eff6ff", color: "#1d4ed8", borderColor: "#bfdbfe" }}
                     title="Modifica dati utente"
                   >
@@ -694,52 +678,6 @@ function AdminPage({ currentRole, currentUserId, onThemeChange }) {
       </table>
       </div>
       </section>
-
-      {/* ── Reset dati ── */}
-      <div className="mev-admin-danger" style={{
-        marginTop: "32px",
-        border: "1px solid #fecaca",
-        borderRadius: "10px",
-        padding: "22px 24px",
-        background: "#fffafa",
-        flexWrap: "wrap",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: "16px",
-      }}>
-        <div>
-          <div style={{ fontSize: "12px", fontWeight: 700, color: "#dc2626", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: "4px" }}>
-            Reset dati
-          </div>
-          <div style={{ fontSize: "12px", color: "#64748b", lineHeight: 1.5 }}>
-            <strong style={{ color: "#b91c1c" }}>Attenzione: operazione irreversibile.</strong>{" "}
-            Elimina tutte le righe <strong>MEV</strong> e tutti i dati <strong>ConsumoTow</strong> (contratti + TOW) per questo ambiente e azzera i contatori ID.
-            RTI &amp; SUBCO, Ordini e Verbali non vengono toccati.
-          </div>
-        </div>
-        <button
-          onClick={handleResetAll}
-          disabled={resetting}
-          style={{
-            flexShrink: 0,
-            padding: "8px 20px",
-            borderRadius: "8px",
-            border: "1.5px solid #dc2626",
-            background: resetting ? "#fef2f2" : "#fff",
-            color: resetting ? "#fca5a5" : "#dc2626",
-            fontSize: "12px",
-            fontWeight: 700,
-            cursor: resetting ? "default" : "pointer",
-            whiteSpace: "nowrap",
-            transition: "background 0.15s",
-          }}
-          onMouseEnter={e => { if (!resetting) e.currentTarget.style.background = "#fef2f2"; }}
-          onMouseLeave={e => { if (!resetting) e.currentTarget.style.background = "#fff"; }}
-        >
-          {resetting ? "Reset in corso..." : "🗑 Reset MEV + ConsumoTow"}
-        </button>
-      </div>
 
       {/* ── Modale storico accessi ── */}
       {accessLogModal && (
@@ -867,6 +805,13 @@ function AdminPage({ currentRole, currentUserId, onThemeChange }) {
                 />
               </div>
             ))}
+            <div style={{ marginBottom: "14px" }}>
+              <label htmlFor="edit-gender" style={{ display: "block", fontSize: "12px", marginBottom: "7px", fontWeight: 600, color: "#555" }}>Genere (per il saluto «Benvenuto» / «Benvenuta»)</label>
+              <select id="edit-gender" value={editModal.gender || ""} onChange={(e) => setEditModal((p) => ({ ...p, gender: e.target.value }))}
+                style={{ width: "100%", padding: "11px 13px", border: "1px solid #cfd9e6", borderRadius: "10px", fontSize: "14px", boxSizing: "border-box", color: "#243247", background: "#fff" }}>
+                <option value="">Non indicato</option><option value="F">Femminile</option><option value="M">Maschile</option>
+              </select>
+            </div>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "24px", paddingTop: "20px", borderTop: "1px solid #e8edf4" }}>
               <button
                 onClick={() => setEditModal(null)}

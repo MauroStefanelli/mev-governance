@@ -13,20 +13,20 @@ beforeEach(() => {
 });
 
 test('la pagina Team ha due schede e si apre sulle risorse, come prima', async () => {
-  render(<TeamPage ambienteId={1} onUnauthorized={() => {}} />); const tabs = await screen.findByRole('tablist', { name: 'Sezioni del Team' });
+  render(<TeamPage ambienteId={1} onUnauthorized={() => {}} role="Admin" roles={['Admin']} />); const tabs = await screen.findByRole('tablist', { name: 'Sezioni del Team' });
   expect(within(tabs).getAllByRole('tab').map(t => t.textContent)).toEqual(['Risorse', 'Ferie e permessi']); expect(screen.getByRole('tab', { name: 'Risorse' })).toHaveAttribute('aria-selected', 'true'); expect(screen.getByText(/Team Attivo/)).toBeVisible(); expect(service.getAbsences).not.toHaveBeenCalled();
 });
 test('la scheda «Ferie e permessi» si apre solo al clic e carica le assenze; la tabella delle risorse resta ma nascosta', async () => {
-  render(<TeamPage ambienteId={1} onUnauthorized={() => {}} />); await screen.findByRole('tablist'); fireEvent.click(screen.getByRole('tab', { name: 'Ferie e permessi' }));
+  render(<TeamPage ambienteId={1} onUnauthorized={() => {}} role="Admin" roles={['Admin']} />); await screen.findByRole('tablist'); fireEvent.click(screen.getByRole('tab', { name: 'Ferie e permessi' }));
   await waitFor(() => expect(service.getAbsences).toHaveBeenCalled()); expect(screen.getByRole('tab', { name: 'Ferie e permessi' })).toHaveAttribute('aria-selected', 'true'); expect(document.getElementById('team-panel-anagrafica')).not.toBeVisible();
   fireEvent.click(screen.getByRole('tab', { name: 'Risorse' })); expect(document.getElementById('team-panel-anagrafica')).toBeVisible(); expect(screen.queryByRole('button', { name: /Inserisci un periodo/ })).toBeNull();
 });
 test('a Ferie e permessi arrivano solo le risorse ATTIVE (chi è uscito non si può selezionare)', async () => {
-  render(<TeamPage ambienteId={1} onUnauthorized={() => {}} />); await screen.findByRole('tablist'); fireEvent.click(screen.getByRole('tab', { name: 'Ferie e permessi' })); await waitFor(() => expect(service.getAbsences).toHaveBeenCalled());
+  render(<TeamPage ambienteId={1} onUnauthorized={() => {}} role="Admin" roles={['Admin']} />); await screen.findByRole('tablist'); fireEvent.click(screen.getByRole('tab', { name: 'Ferie e permessi' })); await waitFor(() => expect(service.getAbsences).toHaveBeenCalled());
   fireEvent.click(await screen.findByRole('button', { name: /Inserisci un periodo/ })); const options = [...within(screen.getByRole('dialog')).getByLabelText('Risorsa').querySelectorAll('option')].map(o => o.textContent); expect(options).toEqual(['Anna Rossi', 'Mario Neri']);
 });
 test('i tasti delle due schede hanno una dimensione adatta al tocco e un nome accessibile', async () => {
-  render(<TeamPage ambienteId={1} onUnauthorized={() => {}} />); const tab = await screen.findByRole('tab', { name: 'Ferie e permessi' }); expect(tab).toHaveAttribute('aria-controls', 'team-panel-ferie'); expect(tab.className).toContain('abs-tab');
+  render(<TeamPage ambienteId={1} onUnauthorized={() => {}} role="Admin" roles={['Admin']} />); const tab = await screen.findByRole('tab', { name: 'Ferie e permessi' }); expect(tab).toHaveAttribute('aria-controls', 'team-panel-ferie'); expect(tab.className).toContain('abs-tab');
 });
 
 // ---------------------------------------------------------------- accesso all'app dalla scheda del membro
@@ -42,8 +42,10 @@ describe('accesso all\'app dalla scheda del Team', () => {
 
   test('aprendo un membro esistente un Admin vede «Accesso all\'app»', async () => { await openMember('Anna Rossi'); expect(await screen.findByRole('region', { name: 'Accesso all\'app' })).toBeInTheDocument(); await waitFor(() => expect(service.getTeamMemberAccess).toHaveBeenCalledWith(1)); });
   test('un SuperAdmin la vede', async () => { render(<TeamPage ambienteId={1} onUnauthorized={() => {}} role="SuperAdmin" roles={['SuperAdmin']} />); fireEvent.click(await screen.findByText('Anna Rossi')); expect(await screen.findByRole('region', { name: 'Accesso all\'app' })).toBeInTheDocument(); });
-  test.each([['Editor'], ['Developer'], ['Bid Manager'], ['Client']])('un %s non vede la sezione e il server non viene interrogato', async role => {
-    render(<TeamPage ambienteId={1} onUnauthorized={() => {}} role={role} roles={[role]} />); fireEvent.click(await screen.findByText('Anna Rossi')); await screen.findByText('Modifica membro'); expect(screen.queryByRole('region', { name: 'Accesso all\'app' })).toBeNull(); expect(service.getTeamMemberAccess).not.toHaveBeenCalled();
+  test.each([['Editor'], ['Developer'], ['Bid Manager'], ['Client']])('un %s non vede «Risorse», né le schede dei membri, né l\'accesso all\'app, e il server non viene interrogato per l\'accesso', async role => {
+    render(<TeamPage ambienteId={1} onUnauthorized={() => {}} role={role} roles={[role]} />); await screen.findByRole('heading', { name: /Ferie e Permessi/ });
+    expect(screen.queryByRole('tab', { name: 'Risorse' })).toBeNull(); expect(screen.queryByRole('tablist')).toBeNull(); expect(screen.queryByText('Costo al giorno')).toBeNull(); expect(screen.queryByRole('button', { name: /Nuovo membro/ })).toBeNull(); expect(screen.queryByRole('region', { name: 'Accesso all\'app' })).toBeNull();
+    expect(service.getTeamMemberAccess).not.toHaveBeenCalled();
   });
   test('un Admin per ruolo di contratto (non nell\'account) la vede', async () => { render(<TeamPage ambienteId={1} onUnauthorized={() => {}} role="Editor" roles={['Editor', 'Admin']} />); fireEvent.click(await screen.findByText('Anna Rossi')); expect(await screen.findByRole('region', { name: 'Accesso all\'app' })).toBeInTheDocument(); });
   test('in un NUOVO membro la sezione dice di salvare prima', async () => { render2(); fireEvent.click(await screen.findByRole('button', { name: /Nuovo membro/ })); expect(await screen.findByText(/Salva prima il membro/)).toBeInTheDocument(); expect(service.getTeamMemberAccess).not.toHaveBeenCalled(); });
@@ -52,10 +54,7 @@ describe('accesso all\'app dalla scheda del Team', () => {
     await waitFor(() => expect(service.createTeamMember).toHaveBeenCalled()); expect(await screen.findByText('Modifica membro')).toBeInTheDocument(); await waitFor(() => expect(service.getTeamMemberAccess).toHaveBeenCalledWith(99)); expect(await screen.findByRole('button', { name: 'Crea account e associa al contratto' })).toBeInTheDocument();
     expect(screen.getByText('Nuova Persona', { selector: 'td, td *' })).toBeInTheDocument();
   });
-  test('per chi non può creare accessi, salvare un nuovo membro chiude la scheda come prima', async () => {
-    render(<TeamPage ambienteId={1} onUnauthorized={() => {}} role="Editor" roles={['Editor']} />); fireEvent.click(await screen.findByRole('button', { name: /Nuovo membro/ })); fireEvent.change(risorsaField(), { target: { value: 'Nuova Persona' } }); fireEvent.click(screen.getByRole('button', { name: 'Salva' }));
-    await waitFor(() => expect(service.createTeamMember).toHaveBeenCalled()); await waitFor(() => expect(screen.queryByText('Nuovo membro')).toBeNull()); expect(screen.queryByText('Modifica membro')).toBeNull();
-  });
+
   test('modificando un membro esistente «Salva» chiude la scheda come prima', async () => { await openMember('Anna Rossi'); await screen.findByRole('region', { name: 'Accesso all\'app' }); fireEvent.click(screen.getByRole('button', { name: 'Salva' })); await waitFor(() => expect(service.updateTeamMember).toHaveBeenCalled()); await waitFor(() => expect(screen.queryByText('Modifica membro')).toBeNull()); });
   test('l\'intero percorso: apre il membro, crea l\'account, e il server riceve membro, nome utente, password e ruoli', async () => {
     await openMember('Anna Rossi'); fireEvent.click(await screen.findByRole('button', { name: 'Crea account e associa al contratto' })); fireEvent.change(screen.getByLabelText(/Password iniziale/), { target: { value: 'Password1!' } });
@@ -68,4 +67,16 @@ describe('accesso all\'app dalla scheda del Team', () => {
     await new Promise(resolve => setTimeout(resolve, 50)); expect(service.getTeamMemberAccess).toHaveBeenCalledTimes(1);
   });
   test('aprendo un altro membro la sezione si ricarica per quel membro', async () => { await openMember('Anna Rossi'); await waitFor(() => expect(service.getTeamMemberAccess).toHaveBeenCalledWith(1)); fireEvent.click(screen.getByRole('button', { name: 'Chiudi' })); fireEvent.click(await screen.findByText('Mario Neri')); await waitFor(() => expect(service.getTeamMemberAccess).toHaveBeenCalledWith(3)); });
+});
+
+describe('se il ruolo cambia mentre la pagina è aperta (cambio di contratto)', () => {
+  test('da Admin a Editor: la scheda «Risorse» sparisce e resta solo «Ferie e Permessi», anche se era aperta Risorse', async () => {
+    const { rerender } = render(<TeamPage ambienteId={1} onUnauthorized={() => {}} role="Admin" roles={['Admin']} />); expect(await screen.findByRole('tab', { name: 'Risorse' })).toBeInTheDocument(); expect(screen.getByText('Costo al giorno')).toBeVisible();
+    rerender(<TeamPage ambienteId={2} onUnauthorized={() => {}} role="Editor" roles={['Editor']} />); expect(await screen.findByRole('heading', { name: /Ferie e Permessi/ })).toBeInTheDocument(); expect(screen.queryByRole('tab', { name: 'Risorse' })).toBeNull(); expect(screen.queryByText('Costo al giorno')).toBeNull(); expect(screen.getByRole('tabpanel', { name: 'Ferie e permessi' })).toBeInTheDocument();
+  });
+  test('da Admin a Editor con la scheda di un membro aperta: la scheda non resta visibile', async () => {
+    service.getTeamMemberAccess.mockResolvedValue({ memberId: 1, name: 'Anna Rossi', email: 'a@capgemini.com', hasEmail: true, accounts: [], suggestedUsername: 'anna.rossi' });
+    const { rerender } = render(<TeamPage ambienteId={1} onUnauthorized={() => {}} role="Admin" roles={['Admin']} />); fireEvent.click(await screen.findByText('Anna Rossi')); expect(await screen.findByText('Modifica membro')).toBeInTheDocument();
+    rerender(<TeamPage ambienteId={2} onUnauthorized={() => {}} role="Editor" roles={['Editor']} />); expect(await screen.findByRole('heading', { name: /Ferie e Permessi/ })).toBeInTheDocument(); expect(screen.queryByText('Modifica membro')).toBeNull();
+  });
 });

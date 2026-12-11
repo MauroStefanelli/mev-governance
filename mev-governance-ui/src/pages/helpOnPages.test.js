@@ -68,7 +68,7 @@ describe('every «?» on the other pages', () => {
     report: ['ReportAvanzamentiPage', ['Salva tutto', 'Importa da Excel', 'Elimina dati', 'Applica']], contratti: ['ContrattiPage', ['Ricalcola', 'Pianificazione Release', 'Importa Excel']], consumoTow: ['ConsumoTowAdminPage', ['Ricalcola da MEV', 'Nuovo Contratto', 'Modifica', 'RTI & SUBCO']],
     tools: ['ToolsPage', ['Carica Ordine', 'Carica Verbale', 'Ordini Caricati', 'Verbali Caricati', 'Esporta in Excel', 'Sveglia Parser']], mevPagina: ['MevPage', ['Totale Fornitura', 'Totale ODA', 'Da Ordinare', 'Totale SUBCO', 'Esporta Excel', 'Reset filtri']],
     mevAllineamento: ['MevPage', ['Carica Excel', 'Allinea Dati', 'Annulla ultimo Align']], mevcapPagina: ['MevCapPage', ['Nuovo GoTo', 'Esporta Excel', 'Colonne fisse']], gare: ['GarePage', ['Nuova Gara', 'Carica e analizza capitolato PDF', 'Genera bozza di risposta per il lotto']],
-    admin: ['AdminPage', ['Nuovo Utente', 'Utenti e Ruoli', 'Funzioni e Permessi App', 'Salva permessi', 'Reset MEV + ConsumoTow']], dbconfig: ['DbConfigPage', ['Test connessione', 'Salva configurazione', 'Riavvia Backend', 'Impostazioni Applicazione', 'Azzera dati DB']] };
+    admin: ['AdminPage', ['Nuovo Utente', 'Utenti e Ruoli', 'Funzioni e Permessi App', 'Salva permessi']], dbconfig: ['DbConfigPage', ['Test connessione', 'Salva configurazione', 'Riavvia Backend', 'Impostazioni Applicazione', 'Azzera dati DB', 'Reset MEV + ConsumoTow']] };
   test.each(Object.entries(OWN))('«%s»: every button the help quotes is really in the source of its own page', (key, [file, labels]) => {
     const source = fs.readFileSync(path.join(SRC, 'pages', `${file}.js`), 'utf8').replace(/[’‘]/g, "'") + (key === 'mevPagina' || key === 'mevcapPagina' ? fs.readFileSync(path.join(SRC, 'components/mev/MevTableView.js'), 'utf8') : '');
     labels.forEach(label => { expect(source).toContain(label.replace(/[’‘]/g, "'")); expect(HELP[key].lead + HELP[key].steps.join(' ') + (HELP[key].tip || '')).toContain(label.replace(/[’‘]/g, "'").replace(/^Applica$/, 'Applica')); });
@@ -78,7 +78,7 @@ describe('every «?» on the other pages', () => {
     Object.entries(owner).forEach(([key, page]) => { const chapters = PAGE_MANUALS[page].chapters.map(c => c.title); expect(chapters.some(t => t === HELP[key].chapter || t.startsWith(HELP[key].chapter))).toBe(true); });
   });
   test('the dangerous operations are named in the help of the page where they live, with «non si annulla / irreversibile»', () => {
-    expect(HELP.admin.tip).toMatch(/Reset MEV \+ ConsumoTow/); expect(HELP.admin.tip).toMatch(/non si annulla/); expect(HELP.consumoTow.tip).toMatch(/non si può annullare/); expect(HELP.dbconfig.tip).toMatch(/Azzera dati DB/); expect(HELP.dbconfig.tip).toMatch(/non si annulla/);
+    expect(HELP.admin.tip).toMatch(/Configurazione App/); expect(HELP.admin.tip).toMatch(/non si annulla/); expect(HELP.consumoTow.tip).toMatch(/non si può annullare/); expect(HELP.dbconfig.tip).toMatch(/Azzera dati DB/); expect(HELP.dbconfig.tip).toMatch(/non si annulla/);
     expect(HELP.mevAllineamento.tip).toMatch(/Annulla ultimo Align/); expect(HELP.team.tip).toMatch(/non si può annullare/); expect(HELP.report.tip).toMatch(/non si annulla/); expect(HELP.archivio.tip).toMatch(/non si annulla/);
   });
 });

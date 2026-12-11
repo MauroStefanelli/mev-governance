@@ -88,3 +88,10 @@
 .tas-btn { min-height: 40px; padding: 7px 16px; border-radius: 9px; border: 1px solid #cbd5e1; background: #fff; color: #1e3a5f; font: 600 13px/1.2 inherit; cursor: pointer; } .tas-btn:hover:not(:disabled) { background: #eef3fa; } .tas-btn:disabled { opacity: .5; cursor: not-allowed; }
 .tas-primary { background: #1f5fbf; border-color: #1f5fbf; color: #fff; } .tas-primary:hover:not(:disabled) { background: #174a96; }
 .tas :focus-visible { outline: 3px solid #75a7f7; outline-offset: 2px; }
+
+/* La mia riga: per chi puo' modificare solo quella, e' la prima e si vede subito */
+.abs-group-mine th { background: #dff0ff; color: #0f4c81; border-top: 2px solid #1f5fbf; }
+.abs-row-mine th.abs-name, .abs-row-mine td.abs-t { background: #eaf4ff; font-weight: 800; }
+.abs-row-mine th.abs-name { box-shadow: inset 4px 0 0 #1f5fbf, 1px 0 0 #cfd8e4; }
+.abs-row-mine td.abs-c:not(.has-kind):not(.is-weekend):not(.is-holiday) { background: #f2f8ff; }
+.abs-me-tag { margin-left: 8px; padding: 1px 8px; border-radius: 10px; background: #1f5fbf; color: #fff; font-size: 10.5px; font-weight: 700; letter-spacing: .3px; text-transform: uppercase; vertical-align: middle; }

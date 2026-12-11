@@ -1,4 +1,4 @@
-import { canEditRow, hasEditableRows, MY_LINK_NOTE, PRESETS, addMonths, monthsBetween, normalizePeriod, periodDates, days, kindOf, textColorFor, summarize, fileStem, todayIn, MAX_MONTHS, isoDay } from './absenceModel';
+import { canEditRow, hasEditableRows, MY_LINK_NOTE, groupRows, mineMemberId, PRESETS, addMonths, monthsBetween, normalizePeriod, periodDates, days, kindOf, textColorFor, summarize, fileStem, todayIn, MAX_MONTHS, isoDay } from './absenceModel';
 
 const NOW = new Date(2026, 10, 18);                                  // 18 novembre 2026
 describe('periodo', () => {
@@ -45,4 +45,25 @@ describe('chi può modificare cosa', () => {
     ['no-account-email', 'no-match', 'ambiguous', 'no-user'].forEach(status => { const data = { canEdit: false, me: { status, memberId: null } }; expect(canEditRow(data, 4)).toBe(false); expect(canEditRow(data, null)).toBe(false); expect(hasEditableRows(data)).toBe(false); expect(MY_LINK_NOTE[status].length).toBeGreaterThan(30); });
   });
   test('uno stato «ok» senza id non abilita nulla, e dati mancanti non rompono', () => { expect(canEditRow({ canEdit: false, me: { status: 'ok', memberId: null } }, null)).toBe(false); expect(canEditRow(undefined, 1)).toBe(false); expect(canEditRow({}, 1)).toBe(false); expect(hasEditableRows(null)).toBe(false); });
+});
+
+describe('la mia riga per prima', () => {
+  const row = (memberId, name, ambito) => ({ memberId, name, ambito, cells: {}, totals: {} });
+  const rows = [row(1, 'Anna', 'Collaudo'), row(2, 'Bruno', 'Collaudo'), row(3, 'Carla', 'PM'), row(4, 'Dario', null), row(5, 'Elena', null)];
+  test('senza una riga mia l\'ordine è quello di prima: gruppi per ambito', () => {
+    const { mine, groups } = groupRows(rows, null); expect(mine).toBeNull(); expect(groups.map(g => [g.label, g.rows.map(r => r.name)])).toEqual([['Collaudo', ['Anna', 'Bruno']], ['PM', ['Carla']], ['Senza ambito', ['Dario', 'Elena']]]);
+  });
+  test('la mia riga esce dai gruppi e viene separata: gli altri restano raggruppati e nello stesso ordine', () => {
+    const { mine, groups } = groupRows(rows, 2); expect(mine.name).toBe('Bruno'); expect(groups.map(g => [g.label, g.rows.map(r => r.name)])).toEqual([['Collaudo', ['Anna']], ['PM', ['Carla']], ['Senza ambito', ['Dario', 'Elena']]]);
+  });
+  test('se ero l\'unica del gruppo il gruppo sparisce (niente intestazione vuota)', () => { const { groups } = groupRows(rows, 3); expect(groups.map(g => g.label)).toEqual(['Collaudo', 'Senza ambito']); });
+  test('una riga senza ambito (la mia) non lascia un gruppo «Senza ambito» vuoto', () => { const { mine, groups } = groupRows([row(4, 'Dario', null)], 4); expect(mine.name).toBe('Dario'); expect(groups).toEqual([]); });
+  test('un id che non c\'è in questo mese (non attiva, uscita) non rompe e non sposta nessuno', () => { const { mine, groups } = groupRows(rows, 99); expect(mine).toBeNull(); expect(groups.flatMap(g => g.rows).length).toBe(5); });
+  test('l\'id 0 è un id come un altro (non «nessuno»)', () => { expect(groupRows([row(0, 'Zero', 'A'), row(1, 'Uno', 'A')], 0).mine.name).toBe('Zero'); });
+  test('elenchi vuoti o mancanti non rompono', () => { expect(groupRows([], 1)).toEqual({ mine: null, groups: [] }); expect(groupRows(undefined, null)).toEqual({ mine: null, groups: [] }); });
+  test('chi è collegato e non è amministratore ha un id; gli altri no', () => {
+    expect(mineMemberId({ canEdit: false, me: { status: 'ok', memberId: 4 } })).toBe(4); expect(mineMemberId({ canEdit: false, me: { status: 'ok', memberId: 0 } })).toBe(0);
+    expect(mineMemberId({ canEdit: true, me: { status: 'ok', memberId: 4 } })).toBeNull();                       // un amministratore non ha «la sua riga» in cima: ordine invariato
+    ['no-match', 'ambiguous', 'no-account-email', 'no-user'].forEach(status => expect(mineMemberId({ canEdit: false, me: { status, memberId: null } })).toBeNull()); expect(mineMemberId({ canEdit: false, me: { status: 'ok', memberId: null } })).toBeNull(); expect(mineMemberId(null)).toBeNull(); expect(mineMemberId({})).toBeNull();
+  });
 });

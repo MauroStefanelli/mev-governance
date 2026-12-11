@@ -5,7 +5,7 @@ import PageManual from "../components/help/PageManual";
 // Nomi femminili italiani comuni per determinare il genere dal nome
 const NOMI_FEMMINILI = new Set([
   "alba","alessandra","alessia","alice","alicia","alina","allegra","amanda","ambra","amelia",
-  "angela","angelica","anna","annalisa","antonella","asia","aurora","azzurra",
+  "angela","angelica","anna","annalisa","annamaria","annarita","annalaura","annachiara","annapaola","annabella","antonella","asia","aurora","azzurra",
   "barbara","beatrice","benedetta","bianca","brenda",
   "camilla","carla","carlotta","carmen","carolina","cecilia","chiara","cinzia","claudia","costanza","cristina",
   "daniela","debora","deborah","diana","diletta","dina","dolores","domitilla",
@@ -15,7 +15,7 @@ const NOMI_FEMMINILI = new Set([
   "ida","ilaria","ines","irene","irma","isabella",
   "jessica","jolanda",
   "katia","katiuscia",
-  "laura","lea","letizia","lidia","liliana","lisa","luca","lucia","luisa","luna",
+  "laura","lea","letizia","lidia","liliana","lisa","lucia","luisa","luna",
   "mara","margherita","maria","marianna","marina","marta","martina","matilde","melissa","michela","milena","mirella","monica",
   "nadia","natalia","nicoletta","nina","noemi","nora",
   "olimpia","oriana",
@@ -28,8 +28,12 @@ const NOMI_FEMMINILI = new Set([
   "zaira","zoe",
 ]);
 
-const getGreeting = (fullName, username) => {
-  const firstName = (fullName?.split(" ")[0] || username || "").toLowerCase().trim();
+// «Benvenuto» / «Benvenuta»: lo dice il GENERE indicato per l'utente (campo «Genere» in Gestione Utenti). Il nome da solo non basta (Andrea, Nicola, Luca; Annamaria, Maria Rosaria).
+// Se il genere non e' indicato resta il ripiego di prima: l'elenco dei nomi femminili piu' comuni sul primo nome; per un nome che non conosce il saluto e' al maschile, come prima.
+export const getGreeting = (fullName, username, gender) => {
+  if (gender === "F") return "Benvenuta";
+  if (gender === "M") return "Benvenuto";
+  const firstName = ((fullName || "").trim().split(/\s+/)[0] || (username || "").trim()).toLowerCase();
   return NOMI_FEMMINILI.has(firstName) ? "Benvenuta" : "Benvenuto";
 };
 
@@ -294,7 +298,7 @@ const PAGE_DEFS = [
   void cardGradient;
 
 export default function HomePage({
-  username, fullName, role, roles = [],
+  username, fullName, gender, role, roles = [],
   ambienti = [], ambienteId, onSwitchAmbiente,
   onNavigate, onLogout, onOpenProfile,
   clientPages = null,
@@ -368,6 +372,10 @@ export default function HomePage({
   };
 
   // Calcola le card visibili per questo utente
+  // Per chi non e' Admin o SuperAdmin la card del Team non e' l'anagrafica delle risorse ma solo «Ferie e Permessi»: stesso nome, stessa descrizione della pagina che apre.
+  const isTeamAdmin = hasRole("Admin") || hasRole("SuperAdmin");
+  const cardTitle = card => (card.id === "team" && !isTeamAdmin ? "Ferie e Permessi" : card.label);
+  const cardText = card => (card.id === "team" && !isTeamAdmin ? "Il calendario di ferie e permessi del team: consulta tutti, modifica le tue." : card.description);
   const visibleCards = PAGE_DEFS.filter(p => {
     // ── Gate 1: appPerms (per ruolo) — SuperAdmin bypassa sempre ──
     if (!hasRole("SuperAdmin")) {
@@ -499,7 +507,7 @@ export default function HomePage({
         {/* ── Hero welcome ── */}
         <div style={{ marginBottom: "clamp(28px,4vw,48px)", display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
           <div style={{ fontSize: "clamp(26px,3.5vw,38px)", fontWeight: 800, letterSpacing: "-1px", lineHeight: 1.15, color: T.titleColor }}>
-            {getGreeting(fullName, username)}, {fullName?.split(" ")[0] || username}
+            {getGreeting(fullName, username, gender)}, {fullName?.split(" ")[0] || username}
           </div>
           <PageManual page="home" homePages={visibleCards.map(card => card.id)} />
           {lastAlign && (
@@ -570,7 +578,7 @@ export default function HomePage({
 
                 {/* Testo */}
                 <div style={{ fontWeight: 700, fontSize: "clamp(13px,1.1vw,15px)", color: T.titleColor, marginBottom: 4, letterSpacing: "-0.2px", display: "flex", alignItems: "center", gap: 6 }}>
-                  {card.label}
+                  {cardTitle(card)}
                   {card.badge && (
                     <span style={{
                       fontSize: 9, fontWeight: 800, letterSpacing: "0.08em",
@@ -581,7 +589,7 @@ export default function HomePage({
                   )}
                 </div>
                 <div style={{ fontSize: "clamp(11px,0.85vw,12px)", color: T.textMuted, lineHeight: 1.5, flex: 1 }}>
-                  {card.description}
+                  {cardText(card)}
                 </div>
 
                 {/* Freccia */}

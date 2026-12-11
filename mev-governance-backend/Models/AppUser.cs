@@ -11,6 +11,8 @@ public class AppUser
     public string Username { get; set; } = "";
     public string FullName { get; set; } = "";
     public string Email { get; set; } = "";
+    /// <summary>Per il saluto («Benvenuto» / «Benvenuta»): "F" donna, "M" uomo, vuoto = non indicato (saluto neutro, mai indovinato dal nome).</summary>
+    [MaxLength(1)] public string? Gender { get; set; }
     public string PasswordHash { get; set; } = "";
 
     // SuperAdmin | Admin | Editor | Client

@@ -231,3 +231,36 @@ describe('ognuno modifica le proprie ferie (riconosciuto dall’email)', () => {
     mount(); await waitGrid(); fireEvent.click(cellOf('Anna Rossi', weekday)); expect(await screen.findByRole('alert')).toHaveTextContent('Puoi modificare solo le tue ferie'); expect(cellOf('Anna Rossi', weekday)).not.toHaveTextContent('X');
   });
 });
+
+describe('la mia riga è la prima e si vede', () => {
+  const rowsOf = () => screen.getAllByRole('row').filter(r => r.querySelector('th[scope="row"]'));
+  const names = () => rowsOf().map(r => r.querySelector('th[scope="row"]').childNodes[0].textContent);
+  test('se posso modificare solo la mia riga, è la PRIMA del calendario, sotto «La mia riga», con l\'etichetta «tu»', async () => {
+    canEdit = false; me = { memberId: 2, name: 'Luca Verdi', status: 'ok' }; mount(); await waitGrid();
+    expect(names()[0]).toBe('Luca Verdi'); expect(names()).toEqual(['Luca Verdi', 'Anna Rossi']); const first = rowsOf()[0];
+    expect(first).toHaveClass('abs-row-mine'); expect(within(first).getByText('tu')).toBeInTheDocument(); expect(first).toHaveAccessibleName('Luca Verdi: la tua riga'); expect(screen.getByText('La mia riga').closest('tr')).toHaveClass('abs-group-mine');
+  });
+  test('l\'intestazione «La mia riga» precede la mia riga e le altre restano raggruppate per ambito', async () => {
+    canEdit = false; me = { memberId: 2, name: 'Luca Verdi', status: 'ok' }; mount(); await waitGrid(); const all = screen.getAllByRole('row').map(r => r.textContent.slice(0, 22));
+    expect(all.findIndex(t => t.startsWith('La mia riga'))).toBeLessThan(all.findIndex(t => t.startsWith('Luca Verdi'))); expect(all.findIndex(t => t.startsWith('Luca Verdi'))).toBeLessThan(all.findIndex(t => t.startsWith('Collaudo')));
+    expect(screen.getAllByText('Collaudo').length).toBeGreaterThan(0);
+  });
+  test('un amministratore non ha nessuna «mia riga» in cima: ordine di prima (per ambito)', async () => {
+    canEdit = true; me = { memberId: 2, name: 'Luca Verdi', status: 'ok' }; mount(); await waitGrid(); expect(screen.queryByText('La mia riga')).toBeNull(); expect(names()).toEqual(['Anna Rossi', 'Luca Verdi']); expect(rowsOf().some(r => r.classList.contains('abs-row-mine'))).toBe(false);
+  });
+  test.each([['no-match'], ['ambiguous'], ['no-account-email']])('senza collegamento (%s) l\'ordine non cambia e nessuna riga è evidenziata', async status => {
+    canEdit = false; me = { memberId: null, name: null, status }; mount(); await waitGrid(); expect(screen.queryByText('La mia riga')).toBeNull(); expect(rowsOf().some(r => r.classList.contains('abs-row-mine'))).toBe(false); expect(names()).toEqual(['Anna Rossi', 'Luca Verdi']);
+  });
+  test('è la prima in TUTTI i mesi del periodo, non solo nel primo', async () => {
+    canEdit = false; me = { memberId: 2, name: 'Luca Verdi', status: 'ok' }; mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Trimestre' })); await waitFor(() => expect(monthSections()).toHaveLength(3));
+    monthSections().forEach(section => { const first = [...section.querySelectorAll('tbody tr')].find(r => r.querySelector('th[scope="row"]')); expect(first.querySelector('th[scope="row"]').textContent).toContain('Luca Verdi'); expect(first).toHaveClass('abs-row-mine'); });
+  });
+  test('la mia riga resta cliccabile e le altre no, anche spostata in cima', async () => {
+    canEdit = false; me = { memberId: 2, name: 'Luca Verdi', status: 'ok' }; mount(); await waitGrid(); expect(cellOf('Luca Verdi', weekday)).toBeInTheDocument(); expect(screen.queryByRole('button', { name: new RegExp(`^Anna Rossi, ${weekday} `) })).toBeNull();
+    fireEvent.click(cellOf('Luca Verdi', weekday)); await waitFor(() => expect(service.setAbsenceDay).toHaveBeenCalledWith(2, expect.any(String), 'X'));
+  });
+  test('il riepilogo del periodo non cambia (resta ordinato per ambito)', async () => {
+    canEdit = false; me = { memberId: 2, name: 'Luca Verdi', status: 'ok' }; mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Trimestre' })); const summary = await screen.findByRole('region', { name: 'Riepilogo del periodo' });
+    expect(within(summary).getAllByRole('rowheader').map(h => h.textContent)).toEqual(['Anna Rossi', 'Luca Verdi']);
+  });
+});

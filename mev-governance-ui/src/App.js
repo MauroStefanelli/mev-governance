@@ -32,6 +32,7 @@ function App() {
   const [token, setToken]       = useState("");
   const [username, setUsername] = useState("");
   const [fullName, setFullName] = useState("");
+  const [gender, setGender] = useState(() => localStorage.getItem("gender") || "");
   const [userId, setUserId]     = useState(() => parseInt(localStorage.getItem("userId") || "0", 10));
   const [role, setRole]         = useState("");
   const [roles, setRoles]       = useState(() => {
@@ -130,6 +131,7 @@ function App() {
         setToken(jwt);
         setUsername(p?.["http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name"] || localStorage.getItem("XUSER") || "");
         setFullName(p?.fullName || localStorage.getItem("fullName") || "");
+        setGender(p?.gender || localStorage.getItem("gender") || "");
         const roleClaim = p?.["http://schemas.microsoft.com/ws/2008/06/identity/claims/role"];
         // I claim role multipli arrivano come array, singolo come stringa
         const restoredRole = Array.isArray(roleClaim) ? (roleClaim[0] || "") : (roleClaim || localStorage.getItem("role") || "");
@@ -180,14 +182,14 @@ function App() {
             restoreSession(data.token);
           } else {
             // Refresh fallito: pulisce tutto → mostra login
-            ["jwt","refreshToken","XUSER","fullName","role","roles","ambienti","ambienteId"].forEach(k => localStorage.removeItem(k));
+            ["jwt","refreshToken","XUSER","fullName","gender","role","roles","ambienti","ambienteId"].forEach(k => localStorage.removeItem(k));
           }
         } catch {
-          ["jwt","refreshToken","XUSER","fullName","role","roles","ambienti","ambienteId"].forEach(k => localStorage.removeItem(k));
+          ["jwt","refreshToken","XUSER","fullName","gender","role","roles","ambienti","ambienteId"].forEach(k => localStorage.removeItem(k));
         }
       } else {
         // Nessuna sessione valida: pulisce eventuali residui
-        ["jwt","refreshToken","XUSER","fullName","role","roles","ambienti","ambienteId"].forEach(k => localStorage.removeItem(k));
+        ["jwt","refreshToken","XUSER","fullName","gender","role","roles","ambienti","ambienteId"].forEach(k => localStorage.removeItem(k));
       }
 
       setBootstrapping(false);
@@ -199,8 +201,8 @@ function App() {
   // ── Logout automatico se il refresh token è scaduto ─────────────────────────
   useEffect(() => {
     const handleAuthExpired = () => {
-      ["jwt", "refreshToken", "XUSER", "fullName", "role", "roles", "ambienti", "ambienteId"].forEach((k) => localStorage.removeItem(k));
-      setToken(""); setUsername(""); setFullName(""); setRole(""); setRoles([]);
+      ["jwt", "refreshToken", "XUSER", "fullName", "gender", "role", "roles", "ambienti", "ambienteId"].forEach((k) => localStorage.removeItem(k));
+      setToken(""); setUsername(""); setFullName(""); setGender(""); setRole(""); setRoles([]);
       setRows([]); setFilteredRows([]); setPage("home"); setLastAlign(null);
       setEditorAlerts([]); setAmbienti([]); setAmbienteId(0);
       showToast("Sessione scaduta. Effettua di nuovo il login.", "warn", 8000);
@@ -262,6 +264,7 @@ function App() {
     localStorage.setItem("refreshToken",data.refreshToken);
     localStorage.setItem("XUSER",       data.username);
     localStorage.setItem("fullName",    data.fullName);
+    if (data.gender) localStorage.setItem("gender", data.gender); else localStorage.removeItem("gender");
     localStorage.setItem("role",        data.role);
 
     const extraRoles = Array.isArray(data.roles) ? data.roles : [data.role];
@@ -271,6 +274,7 @@ function App() {
     setToken(data.token);
     setUsername(data.username);
     setFullName(data.fullName);
+    setGender(data.gender || "");
     setRole(data.role);
     setRoles(allRoles);
     if (data.id) { setUserId(data.id); localStorage.setItem("userId", String(data.id)); }
@@ -323,8 +327,8 @@ function App() {
       } catch { /* ignora errori di rete */ }
     }
     // Pulisce TUTTO il localStorage relativo alla sessione, compreso refreshToken
-    ["jwt", "refreshToken", "XUSER", "fullName", "role", "roles", "ambienti", "ambienteId"].forEach((k) => localStorage.removeItem(k));
-    setToken(""); setUsername(""); setFullName(""); setRole(""); setRoles([]);
+    ["jwt", "refreshToken", "XUSER", "fullName", "gender", "role", "roles", "ambienti", "ambienteId"].forEach((k) => localStorage.removeItem(k));
+    setToken(""); setUsername(""); setFullName(""); setGender(""); setRole(""); setRoles([]);
     setRows([]); setFilteredRows([]); setPage("home"); setLastAlign(null);
     setEditorAlerts([]); setAmbienti([]); setAmbienteId(0);
   };
@@ -531,6 +535,7 @@ function App() {
         <HomePage
           username={username}
           fullName={fullName}
+          gender={gender}
           role={role}
           roles={roles}
           ambienti={ambienti}

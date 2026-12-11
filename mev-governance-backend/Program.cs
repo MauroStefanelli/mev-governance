@@ -564,6 +564,16 @@ using (var scope = app.Services.CreateScope())
         }
         catch (Exception ex) { Console.Error.WriteLine($"[PRE-PATCH AppRolePermissions ERROR] {ex.Message}"); }
 
+        // Blocco separato: colonna Gender (genere per il saluto «Benvenuto/Benvenuta»; NULL = non indicato)
+        try
+        {
+#pragma warning disable EF1002
+            db.Database.ExecuteSqlRaw($@"ALTER TABLE ""{sch}"".""Users"" ADD COLUMN IF NOT EXISTS ""Gender"" VARCHAR(1) NULL;");
+#pragma warning restore EF1002
+            Console.WriteLine("[PRE-PATCH] Colonna Gender verificata.");
+        }
+        catch (Exception ex) { Console.Error.WriteLine($"[PRE-PATCH Gender ERROR] {ex.Message}"); }
+
         // Blocco separato: colonna Theme (isolato per resistere a errori nel blocco principale)
         try
         {

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getAbsences, setAbsenceDay, setAbsenceRange, addTeamHoliday, deleteTeamHoliday, downloadAbsencesExcel } from '../services/mevService';
-import { PRESETS, MAX_MONTHS, MONTHS_IT, summarize, canEditRow, hasEditableRows, MY_LINK_NOTE, addMonths, monthsBetween, normalizePeriod, periodDates, currentMonth, days, kindOf, textColorFor, todayIn, isoDay } from './absenceModel';
+import { PRESETS, MAX_MONTHS, MONTHS_IT, summarize, canEditRow, hasEditableRows, MY_LINK_NOTE, mineMemberId, groupRows, addMonths, monthsBetween, normalizePeriod, periodDates, currentMonth, days, kindOf, textColorFor, todayIn, isoDay } from './absenceModel';
 import AbsenceImportDialog from './AbsenceImportDialog';
 import './absences.css';
 
@@ -82,7 +82,21 @@ function PeriodSummary({ months }) {
 
 function MonthGrid({ month, data, onCell, pending }) {
   const today = todayIn(month);
-  const groups = useMemo(() => { const result = []; month.rows.forEach(row => { const label = row.ambito || 'Senza ambito'; const last = result[result.length - 1]; if (last && last.label === label) last.rows.push(row); else result.push({ label, rows: [row] }); }); return result; }, [month]);
+  const myId = mineMemberId(data);
+  const { mine, groups } = useMemo(() => groupRows(month.rows, myId), [month, myId]);
+  // Una riga del calendario. La mia riga (se posso modificare solo quella) e' evidenziata; per il resto e' uguale alle altre.
+  const renderRow = (row, isMine) => <tr key={row.memberId} className={isMine ? 'abs-row-mine' : undefined} aria-label={isMine ? `${row.name}: la tua riga` : undefined}>
+            <th scope="row" className="abs-name" title={row.name}>{row.name}{isMine && <span className="abs-me-tag">tu</span>}</th>
+            {month.days.map(d => {
+              const code = row.cells[d.day]; const kind = code ? kindOf(data.kinds, code) : null; const off = d.weekend || d.holiday; const key = `${row.memberId}|${month.year}-${month.month}-${d.day}`;
+              const style = kind ? { background: `#${kind.color}`, color: textColorFor(kind.color) } : undefined;
+              const label = `${row.name}, ${longDay(month, d.day)}${kind ? `: ${kind.label}` : d.holiday ? `: ${d.holiday}` : off ? ': non lavorativo' : ''}`;
+              const classes = `abs-c${off ? (d.holiday ? ' is-holiday' : ' is-weekend') : ''}${kind ? ' has-kind' : ''}${pending === key ? ' is-pending' : ''}`;
+              if (!canEditRow(data, row.memberId) || off) return <td key={d.day} className={classes} style={style} title={label}>{kind ? kind.code : d.holiday ? 'F' : ''}{kind || d.holiday ? <span className="abs-sr">{label}</span> : null}</td>;
+              return <td key={d.day} className={classes} style={style}><button type="button" aria-label={label} title={label} disabled={!!pending} onClick={() => onCell(row, month, d.day, code)}>{kind ? kind.code : ''}</button></td>;
+            })}
+            <td className="abs-t">{days(row.totals.ferie)}</td><td className="abs-t">{days(row.totals.recuperi)}</td><td className="abs-t">{days(row.totals.patrono)}</td><td className="abs-t is-strong">{days(row.totals.assenze)}</td><td className="abs-t is-strong">{days(row.totals.available, { dash: false })}</td>
+          </tr>;
   return <section className="abs-month" id={monthId(month)} tabIndex={-1} aria-label={month.label}>
     <h3>{month.label} <span className="abs-muted">· {month.workingDays} giorni lavorativi</span></h3>
     <div className="abs-scroll"><table className="abs-grid">
@@ -94,20 +108,13 @@ function MonthGrid({ month, data, onCell, pending }) {
       </thead>
       <tbody>
         {month.rows.length === 0 && <tr><td className="abs-empty" colSpan={month.days.length + 6}>Nessuna risorsa attiva in questo mese.</td></tr>}
+        {mine && <React.Fragment key="mine">
+          <tr className="abs-group abs-group-mine"><th colSpan={month.days.length + 6} scope="colgroup">La mia riga</th></tr>
+          {renderRow(mine, true)}
+        </React.Fragment>}
         {groups.map(group => <React.Fragment key={group.label}>
           <tr className="abs-group"><th colSpan={month.days.length + 6} scope="colgroup">{group.label}</th></tr>
-          {group.rows.map(row => <tr key={row.memberId}>
-            <th scope="row" className="abs-name" title={row.name}>{row.name}</th>
-            {month.days.map(d => {
-              const code = row.cells[d.day]; const kind = code ? kindOf(data.kinds, code) : null; const off = d.weekend || d.holiday; const key = `${row.memberId}|${month.year}-${month.month}-${d.day}`;
-              const style = kind ? { background: `#${kind.color}`, color: textColorFor(kind.color) } : undefined;
-              const label = `${row.name}, ${longDay(month, d.day)}${kind ? `: ${kind.label}` : d.holiday ? `: ${d.holiday}` : off ? ': non lavorativo' : ''}`;
-              const classes = `abs-c${off ? (d.holiday ? ' is-holiday' : ' is-weekend') : ''}${kind ? ' has-kind' : ''}${pending === key ? ' is-pending' : ''}`;
-              if (!canEditRow(data, row.memberId) || off) return <td key={d.day} className={classes} style={style} title={label}>{kind ? kind.code : d.holiday ? 'F' : ''}{kind || d.holiday ? <span className="abs-sr">{label}</span> : null}</td>;
-              return <td key={d.day} className={classes} style={style}><button type="button" aria-label={label} title={label} disabled={!!pending} onClick={() => onCell(row, month, d.day, code)}>{kind ? kind.code : ''}</button></td>;
-            })}
-            <td className="abs-t">{days(row.totals.ferie)}</td><td className="abs-t">{days(row.totals.recuperi)}</td><td className="abs-t">{days(row.totals.patrono)}</td><td className="abs-t is-strong">{days(row.totals.assenze)}</td><td className="abs-t is-strong">{days(row.totals.available, { dash: false })}</td>
-          </tr>)}
+          {group.rows.map(row => renderRow(row, false))}
         </React.Fragment>)}
       </tbody>
     </table></div>

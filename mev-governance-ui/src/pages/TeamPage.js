@@ -276,8 +276,10 @@ const tdSt = () => ({ padding: "9px 10px", fontSize: "13px", color: "#1e293b", b
 
 // ── Pagina principale ──────────────────────────────────────────────────────────
 export default function TeamPage({ onUnauthorized, ambienteId, role, roles }) {
-  // Chi puo' creare un accesso: Admin e SuperAdmin (il server lo ricontrolla: qui si evita solo di mostrare una sezione che darebbe 403)
-  const canGrantAccess = [role, ...(Array.isArray(roles) ? roles : [])].some(r => r === "Admin" || r === "SuperAdmin");
+  // Admin e SuperAdmin: anagrafica «Risorse» (costi, grade, e-mail...), creazione degli accessi, gestione dei membri. Gli altri vedono soltanto «Ferie e permessi». Il server ricontrolla tutto.
+  // Stesso criterio di App.js e della Home: contano i ruoli del contratto attivo (se non ci sono, il ruolo dell'account)
+  const myRoles = Array.isArray(roles) && roles.length > 0 ? roles : (role ? [role] : []);
+  const isTeamAdmin = myRoles.some(r => r === "Admin" || r === "SuperAdmin");
   const [rows, setRows]               = useState([]);
   const [loading, setLoading]         = useState(true);
   const [search, setSearch]           = useState("");
@@ -286,7 +288,10 @@ export default function TeamPage({ onUnauthorized, ambienteId, role, roles }) {
   const [importing, setImporting]     = useState(false);
   const [importResult, setImportResult] = useState(null);
   const [showDestaffati, setShowDestaffati] = useState(false);
-  const [tab, setTab] = useState("anagrafica");
+  // «Risorse» (anagrafica con costi, grade, CDC, e-mail) e' solo di Admin e SuperAdmin; gli altri vedono soltanto «Ferie e permessi»
+  const [tab, setTabState] = useState(() => isTeamAdmin ? "anagrafica" : "ferie");
+  const activeTab = isTeamAdmin ? tab : "ferie";
+  const setTab = setTabState;
   const [giorniAnno, setGiorniAnnoState] = useState(() => {
     const saved = localStorage.getItem("team_giorniAnno");
     return saved ? Number(saved) : 232;
@@ -381,20 +386,20 @@ export default function TeamPage({ onUnauthorized, ambienteId, role, roles }) {
 
       {/* ── Page header ── */}
       <div style={{ marginBottom: "24px" }}>
-        <h1 style={{ margin: 0, fontSize: "26px", fontWeight: 800, color: "#0f172a", letterSpacing: "-0.5px", display: "flex", alignItems: "center", gap: 8 }}>Gestione Team<HelpHint topic={HELP.team} label="Gestione Team" /></h1>
-        <p style={{ margin: "4px 0 0", fontSize: "14px", color: "#94a3b8" }}>
-          {rows.length} risorse totali · {attivi.length} attive · {destaffati.length} destaffate
-        </p>
+        <h1 style={{ margin: 0, fontSize: "26px", fontWeight: 800, color: "#0f172a", letterSpacing: "-0.5px", display: "flex", alignItems: "center", gap: 8 }}>{isTeamAdmin ? "Gestione Team" : "Ferie e Permessi"}<HelpHint topic={HELP.team} label="Gestione Team" /></h1>
+        {isTeamAdmin
+          ? <p style={{ margin: "4px 0 0", fontSize: "14px", color: "#94a3b8" }}>{rows.length} risorse totali · {attivi.length} attive · {destaffati.length} destaffate</p>
+          : <p style={{ margin: "4px 0 0", fontSize: "14px", color: "#94a3b8" }}>Il calendario di ferie e permessi del team.</p>}
       </div>
 
-      <div className="abs-tabs" role="tablist" aria-label="Sezioni del Team">
+      {isTeamAdmin && <div className="abs-tabs" role="tablist" aria-label="Sezioni del Team">
         <button type="button" role="tab" id="team-tab-anagrafica" aria-selected={tab === "anagrafica"} aria-controls="team-panel-anagrafica" className="abs-tab" onClick={() => setTab("anagrafica")}>Risorse</button>
         <button type="button" role="tab" id="team-tab-ferie" aria-selected={tab === "ferie"} aria-controls="team-panel-ferie" className="abs-tab" onClick={() => setTab("ferie")}>Ferie e permessi</button>
-      </div>
-      {tab === "ferie" && <div role="tabpanel" id="team-panel-ferie" aria-labelledby="team-tab-ferie">
+      </div>}
+      {activeTab === "ferie" && <div role="tabpanel" id="team-panel-ferie" aria-labelledby={isTeamAdmin ? "team-tab-ferie" : undefined} aria-label={isTeamAdmin ? undefined : "Ferie e permessi"}>
         <AbsencesPanel ambienteId={ambienteId} members={rows.filter(isAttiva)} onUnauthorized={onUnauthorized} />
       </div>}
-      <div role="tabpanel" id="team-panel-anagrafica" aria-labelledby="team-tab-anagrafica" hidden={tab !== "anagrafica"}>
+      {isTeamAdmin && <div role="tabpanel" id="team-panel-anagrafica" aria-labelledby="team-tab-anagrafica" hidden={activeTab !== "anagrafica"}>
 
       {/* ── KPI ── */}
       <div style={{ display: "flex", gap: "16px", marginBottom: "28px", flexWrap: "wrap" }}>
@@ -471,9 +476,9 @@ export default function TeamPage({ onUnauthorized, ambienteId, role, roles }) {
       )}
 
       {/* ── Modale ── */}
-      </div>
+      </div>}
 
-      {modal && <MemberModal key={modal.mode + (modal.row?.id ?? "new")} initial={modal.mode === "edit" ? modal.row : null} onClose={() => setModal(null)} onSave={handleSave} canGrantAccess={canGrantAccess} onUnauthorized={onUnauthorized} onCreatedAndOpen={created => setModal({ mode: "edit", row: created })} onDelete={modal.mode === "edit" ? (r) => { setModal(null); setConfirmDelete(r); } : null} />}
+      {isTeamAdmin && modal && <MemberModal key={modal.mode + (modal.row?.id ?? "new")} initial={modal.mode === "edit" ? modal.row : null} onClose={() => setModal(null)} onSave={handleSave} canGrantAccess={isTeamAdmin} onUnauthorized={onUnauthorized} onCreatedAndOpen={created => setModal({ mode: "edit", row: created })} onDelete={modal.mode === "edit" ? (r) => { setModal(null); setConfirmDelete(r); } : null} />}
 
       {/* ── Conferma eliminazione ── */}
       {confirmDelete && (

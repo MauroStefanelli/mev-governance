@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { getDbConfig, setDbConfig, testDbConnection, restartBackend, getAppSettings, setAppSettings, resetData } from "../services/mevService";
+import { getDbConfig, setDbConfig, testDbConnection, restartBackend, getAppSettings, setAppSettings, resetData, resetAll } from "../services/mevService";
 import HelpHint from "../configuratore/HelpHint";
 import { HELP } from "../configuratore/helpTopics";
 
@@ -277,6 +277,9 @@ function AppSettingsTab() {
   // reset: 0=nessuno, 1=prima conferma, 2=seconda conferma
   const [resetStep, setResetStep] = useState(0);
   const [resetting, setResetting] = useState(false);
+  // «Reset MEV + ConsumoTow» (prima in Gestione Utenti): svuota solo le righe MEV e i dati ConsumoTow del contratto, con la stessa doppia conferma
+  const [mevResetStep, setMevResetStep] = useState(0);
+  const [mevResetting, setMevResetting] = useState(false);
 
   useEffect(() => {
     getAppSettings()
@@ -314,6 +317,15 @@ function AppSettingsTab() {
       setResetStep(0);
     }
   };
+
+  const handleMevReset = async () => {
+    if (mevResetStep < 2) { setMevResetStep(mevResetStep + 1); return; }
+    setMevResetting(true); setMessage(null);
+    try { const result = await resetAll(); setMessageType("success"); setMessage(result.message || "Reset completato"); }
+    catch (err) { setMessageType("error"); setMessage(err.message || "Errore durante il reset"); }
+    finally { setMevResetting(false); setMevResetStep(0); }
+  };
+  const mevResetLabels = ["🗑 Reset MEV + ConsumoTow", "Sei sicuro? Questa operazione è irreversibile", "Conferma eliminazione definitiva"];
 
   const resetLabels = [
     "Azzera dati DB",
@@ -421,6 +433,33 @@ function AppSettingsTab() {
               Annulla
             </button>
           )}
+        </div>
+      </div>
+
+      {/* Separatore */}
+      <div style={{ borderTop: "1px solid #e2e8f0", margin: "28px 0" }} />
+
+      {/* Reset MEV + ConsumoTow: solo queste due tabelle, per il contratto attivo */}
+      <div role="group" aria-label="Reset MEV e ConsumoTow">
+        <div style={{ fontSize: "13px", fontWeight: 700, color: "#1a1a1a", marginBottom: "6px" }}>Reset MEV + ConsumoTow</div>
+        <div style={{ fontSize: "12px", color: "#888", marginBottom: "16px", lineHeight: "1.6" }}>
+          <strong style={{ color: "#b91c1c" }}>Operazione irreversibile.</strong> Elimina solo tutte le righe <strong>MEV</strong> e tutti i dati <strong>ConsumoTow</strong> (contratti + TOW) del contratto attivo e azzera i contatori ID.<br />
+          RTI &amp; SUBCO, Ordini e Verbali non vengono toccati. Per svuotare anche contratti, buoni di consegna, ordini e verbali usa «Azzera dati DB» qui sopra.
+        </div>
+        {mevResetStep > 0 && (
+          <div role="alert" style={{ padding: "12px 16px", borderRadius: "8px", marginBottom: "14px", background: "#fff3e0", color: "#e65100", fontSize: "13px", border: "1px solid #ffcc80", lineHeight: "1.5" }}>
+            {mevResetStep === 1 && <><strong>Attenzione:</strong> verranno eliminate tutte le righe MEV e i dati ConsumoTow del contratto attivo. Clicca di nuovo per confermare.</>}
+            {mevResetStep === 2 && <><strong>Ultima conferma:</strong> stai per eliminare le righe MEV e i dati ConsumoTow. Questa operazione è irreversibile. Clicca di nuovo per procedere.</>}
+          </div>
+        )}
+        <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
+          <button type="button" onClick={handleMevReset} disabled={mevResetting}
+            style={{ background: mevResetStep === 0 ? "#f5f5f5" : mevResetStep === 1 ? "#fff3e0" : "#d32f2f", color: mevResetStep === 2 ? "white" : mevResetStep === 1 ? "#e65100" : "#333",
+              border: mevResetStep === 2 ? "none" : `1px solid ${mevResetStep === 1 ? "#ffcc80" : "#dadce0"}`, padding: "10px 24px", borderRadius: "8px", fontSize: "13px", fontWeight: 600,
+              cursor: mevResetting ? "not-allowed" : "pointer", opacity: mevResetting ? 0.6 : 1 }}>
+            {mevResetting ? "Eliminazione in corso..." : mevResetLabels[mevResetStep]}
+          </button>
+          {mevResetStep > 0 && <button type="button" onClick={() => setMevResetStep(0)} style={{ background: "transparent", color: "#888", border: "none", fontSize: "12px", cursor: "pointer", textDecoration: "underline" }}>Annulla</button>}
         </div>
       </div>
     </div>

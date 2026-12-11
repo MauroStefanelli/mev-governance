@@ -111,7 +111,7 @@ export const PAGE_MANUALS = {
       'Per verificare una singola iniziativa o modificarne i dati apri MEV o MEV-CAP. I grafici sono una sintesi e non sostituiscono il dettaglio operativo.',
     ], accessNote),
   ] },
-  team: { title: 'Gestione Team', summary: 'Consulta e gestisci le risorse del team nel contratto attivo.', chapters: [
+  team: { title: 'Gestione Team', summary: 'Le risorse del team (solo Admin e SuperAdmin) e il calendario di ferie e permessi del team. Chi non è amministratore vede solo «Ferie e Permessi».', chapters: [
     chapter('Risorse del team', 'Anagrafica e costi', [
       'In alto trovi tre indicatori: «Costo al giorno», «Costo al mese» e «Risorse attive». Sotto, le risorse sono divise in «Team Attivo» e «Team Destaffato» (quest’ultimo si apre e si chiude). Il campo di ricerca cerca per risorsa, ambito e specialità.',
       'Ogni riga mostra Risorsa, Ambito, Poste App., GRADE, ADRC (€), COR (€), «% Impegno», Corp ID, data ingresso e data uscita. Clicca una riga per aprire la scheda.',
@@ -131,6 +131,7 @@ export const PAGE_MANUALS = {
       'Per inserire: scegli il tipo nella riga «Cosa inserisco con un clic» (di partenza c’è il giorno intero) e fai clic sul giorno della risorsa. Un secondo clic sullo stesso tipo lo toglie; con la «Gomma» un clic toglie qualunque tipo. Il salvataggio è immediato e il totale si aggiorna da solo.',
       'Per le ferie lunghe usa «＋ Inserisci un periodo»: scegli la risorsa, le date «Dal» e «Al» e il tipo; sabato, domenica e festività vengono saltati. Se in quei giorni c’è già qualcosa, resta com’è, a meno che tu non spunti «Sostituisci le assenze già presenti». Con «Togli le assenze del periodo» le cancelli.',
       'A destra di ogni riga ci sono cinque numeri: «Ferie e perm.», «Recuperi», «Patrono», «Totale» e «Disponibili». I disponibili sono i giorni lavorativi del mese meno tutte le assenze. Un’assenza scritta su un giorno non lavorativo non toglie nulla.',
+      'Chi non è Admin o SuperAdmin vede soltanto «Ferie e Permessi»: la scheda «Risorse» (anagrafica con costi, grade, CDC ed e-mail) non c’è, e nella Home la card si chiama «Ferie e Permessi». Se puoi modificare solo la tua riga, nel calendario è la prima di ogni mese, sotto «La mia riga», evidenziata e con l’etichetta «tu»; le altre restano sotto, raggruppate per ambito.',
       'Chi può modificare: Admin e SuperAdmin tutte le righe; ogni altro utente solo la propria. Il collegamento tra utente e risorsa è l’e-mail: la risorsa del Team deve avere la stessa e-mail dell’account dell’utente (maiuscole e spazi non contano). Se è così, in alto compare «Sei» con il tuo nome e nella tua riga le celle sono cliccabili; le altre righe restano in sola lettura. Puoi usare anche «＋ Inserisci un periodo» (solo per te).',
       'Se non puoi modificare, la pagina te ne dice il motivo: l’account non ha un’e-mail (la inserisce un amministratore in Gestione Utenti), nessuna risorsa del Team ha la tua e-mail, oppure la tua e-mail è scritta su più risorse. In tutti questi casi vedi il calendario e scarichi i file, ma non modifichi niente. Le festività, l’importazione dal file e l’anagrafica delle risorse restano agli amministratori.',
     ], 'Se un inserimento viene rifiutato (per esempio un sabato) il messaggio compare in alto e la griglia non cambia.'),
@@ -195,8 +196,8 @@ export const PAGE_MANUALS = {
   ] },
   admin: { title: 'Gestione Utenti e Funzioni', summary: 'Crea e gestisci gli account, i ruoli e le funzioni abilitate a ciascun ruolo.', chapters: [
     chapter('Utenti e ruoli', 'Creare un account e assegnare i ruoli', [
-      'La scheda «Utenti e Ruoli» ha in alto il modulo «Nuovo Utente»: Username, Nome Completo, Email, Password e Ruolo. Il ruolo scelto qui è quello dell’account; i ruoli effettivi dell’utente si assegnano poi sul contratto.',
-      'Sotto, l’«Elenco utenti» mostra ruolo, stato, ultima attività e le azioni: attiva/disattiva, «Storico accessi», «API Key», «Modifica», «Elimina» e il cambio password. Eliminare chiede conferma ed è definitivo.',
+      'La scheda «Utenti e Ruoli» ha in alto il modulo «Nuovo Utente»: Username, Nome Completo, Email, Password, Ruolo e Genere. Il genere (femminile, maschile o non indicato) serve al saluto della Home: «Benvenuta» o «Benvenuto»; si può cambiare con «Modifica». Il ruolo scelto qui è quello dell’account; i ruoli effettivi dell’utente si assegnano poi sul contratto.',
+      'Sotto, l’«Elenco utenti» mostra ruolo, stato, ultima attività e le azioni: attiva/disattiva, «Storico accessi», «API Key», «Modifica», «Elimina» e il cambio password. Eliminare chiede conferma ed è definitivo. Il «Reset MEV + ConsumoTow», che prima stava in fondo a questa pagina, ora si trova in «Configurazione App» › «Impostazioni Applicazione».',
       'Nella tabella puoi cambiare il ruolo principale e aggiungere ruoli extra con le caselle. Un utente con più ruoli ottiene ciò che almeno uno dei suoi ruoli permette: assegna solo quelli necessari.',
       only(ADMIN, 'Per un utente con ruolo Client compare il pulsante «Gestisci permessi pagine e contratti»: apre «Pagine visibili» (quali card vede il Client) e «Contratti visibili» (a quali contratti ha accesso). Salva con «Salva Permessi».'),
       only(['SuperAdmin'], 'Solo tu vedi il pulsante del tema («Chiaro»/«Scuro») accanto all’utente.'),
@@ -209,7 +210,7 @@ export const PAGE_MANUALS = {
     ]),
   ] },
   dbconfig: { title: 'Configurazione database', summary: 'Consulta e gestisci la configurazione di connessione prevista dall’app.', chapters: [
-    chapter('Impostazioni applicazione', 'Parametri operativi dell’app', ['Apri la scheda Impostazioni Applicazione per consultare i parametri disponibili.', 'Verifica il significato dei campi e salva solo modifiche concordate con chi gestisce l’ambiente.', 'Le impostazioni di applicazione sono diverse dalla configurazione della connessione database.']),
+    chapter('Impostazioni applicazione', 'Parametri operativi dell’app', ['Apri la scheda Impostazioni Applicazione per consultare i parametri disponibili.', 'Verifica il significato dei campi e salva solo modifiche concordate con chi gestisce l’ambiente.', 'Le impostazioni di applicazione sono diverse dalla configurazione della connessione database.', 'In fondo alla scheda ci sono due reset, entrambi irreversibili e con doppia conferma: «Azzera dati DB» elimina tutti i dati operativi (MEV, contratti, buoni di consegna, ConsumoTow, ordini e verbali) del contratto attivo; «Reset MEV + ConsumoTow» elimina solo le righe MEV e i dati ConsumoTow e azzera i contatori ID, senza toccare RTI & SUBCO, ordini e verbali.']),
     chapter('Configurazione', 'Verificare la destinazione dei dati', ['Controlla l’ambiente prima di consultare o aggiornare la configurazione.', 'Usa solo i campi e i comandi presenti nella pagina e attendi la conferma di verifica o salvataggio.', 'Non condividere password o stringhe di connessione nei documenti operativi o nei messaggi di assistenza.'], accessNote),
   ] },
   sviluppo: { title: 'Sviluppo iniziative', summary: 'Trasforma una valutazione del Configuratore in schede per attività, progetto di avvio, file generati e richiesta di modifica codice.', chapters: [

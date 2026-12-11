@@ -43,6 +43,15 @@ export const fileStem = (from, to) => `Ferie e permessi ${from.slice(0, 7).repla
 export const canEditFrom = data => !!data?.canEdit;
 export const canEditRow = (data, memberId) => !!data?.canEdit || (data?.me?.status === 'ok' && data.me.memberId != null && data.me.memberId === memberId);
 export const hasEditableRows = data => !!data?.canEdit || data?.me?.status === 'ok';
+// Chi modifica SOLO la propria riga (non e' amministratore) la ritrova per prima, evidenziata, fuori dai gruppi per ambito; le altre restano come sono, raggruppate per ambito.
+// Per un amministratore, o per chi non e' collegato a nessuna risorsa, l'ordine non cambia. Restituisce { mine, groups }.
+export const mineMemberId = data => (!data?.canEdit && data?.me?.status === 'ok' && data.me.memberId != null ? data.me.memberId : null);
+export function groupRows(rows, myId = null) {
+  const list = rows || []; const groups = [];
+  const mine = myId == null ? null : list.find(row => row.memberId === myId) || null;
+  list.filter(row => row !== mine).forEach(row => { const label = row.ambito || 'Senza ambito'; const last = groups[groups.length - 1]; if (last && last.label === label) last.rows.push(row); else groups.push({ label, rows: [row] }); });
+  return { mine, groups };
+}
 // Perche' un utente non Admin non puo' modificare niente: il motivo si dice, non si lascia la griglia muta.
 export const MY_LINK_NOTE = {
   'no-account-email': 'Il tuo account non ha un’email: chiedi a un amministratore di inserirla in Gestione Utenti, e potrai modificare le tue ferie e i tuoi permessi.',

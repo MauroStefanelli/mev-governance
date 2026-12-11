@@ -18,6 +18,8 @@ public class TeamController : BaseController
     }
 
     // ── GET /api/team ─────────────────────────────────────────────────────────
+    // L'anagrafica completa (costi, grade, CDC, e-mail, note) la leggono solo Admin e SuperAdmin. Chiunque altro nel contratto riceve il minimo che serve a
+    // «Ferie e permessi»: chi c'e' (id, nome, ambito) e da quando a quando e' in servizio. Prima la riceveva intera chiunque fosse autenticato.
     [HttpGet]
     public IActionResult GetAll()
     {
@@ -26,7 +28,8 @@ public class TeamController : BaseController
             .Where(t => t.AmbienteId == ambienteId)
             .OrderBy(t => t.Risorsa)
             .ToList();
-        return Ok(items);
+        if (User.IsInRole("Admin") || User.IsInRole("SuperAdmin")) return Ok(items);
+        return Ok(items.Select(t => new { t.Id, t.AmbienteId, t.Risorsa, t.Ambito, t.DataIngresso, t.DataUscita }));
     }
 
     // ── POST /api/team ────────────────────────────────────────────────────────
@@ -118,7 +121,7 @@ public class TeamController : BaseController
     // ── Accesso all'app per un membro del Team ───────────────────────────────
     // «Crea l'account e associalo a questo contratto»: un solo passo, in una transazione (o ci sono l'account E l'associazione, o non c'e' niente).
     // Cosi' chi crea un membro non deve passare da «Gestione Utenti» e poi da «Gestione Contratti».
-    public record GrantAccessRequest(string? Username, string? Password, string? AccountRole, string[]? ContractRoles);
+    public record GrantAccessRequest(string? Username, string? Password, string? AccountRole, string[]? ContractRoles, string? Gender = null);
     static readonly string[] AccountRoles = { "Editor", "Admin", "Client", "Developer" };       // SuperAdmin non si assegna da qui: ha accesso a tutto e si sceglie in Gestione Utenti
 
     [HttpGet("{id:int}/access")]
@@ -165,7 +168,7 @@ public class TeamController : BaseController
             if (!AccountRoles.Contains(accountRole)) return BadRequest(new { message = "Ruolo dell'account non valido. Valori: " + string.Join(", ", AccountRoles) + "." });
             if (!User.IsInRole("SuperAdmin") && accountRole == "Admin") return StatusCode(403, new { message = "Il ruolo Admin per l'account può darlo solo un SuperAdmin." });
             if (_db.Users.Any(u => u.Username == username)) return Conflict(new { message = $"Il nome utente «{username}» esiste già: scegline un altro." });
-            account = new AppUser { Username = username, FullName = member.Risorsa, Email = email, Role = accountRole, IsActive = true, SendEmail = false, PasswordHash = BCrypt.Net.BCrypt.HashPassword(password) };
+            account = new AppUser { Username = username, FullName = member.Risorsa, Email = email, Gender = request.Gender is "M" or "F" ? request.Gender : null, Role = accountRole, IsActive = true, SendEmail = false, PasswordHash = BCrypt.Net.BCrypt.HashPassword(password) };
             _db.Users.Add(account); _db.SaveChanges(); created = true;
         }
         var link = _db.UserAmbienti.FirstOrDefault(x => x.UserId == account.Id && x.AmbienteId == environment);

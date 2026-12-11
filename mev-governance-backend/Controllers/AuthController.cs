@@ -81,6 +81,7 @@ public class AuthController : ControllerBase
             refreshToken,
             username = user.Username,
             fullName = user.FullName,
+            gender = user.Gender,
             role = roles.FirstOrDefault() ?? "",
             roles,
             ambienti,
@@ -239,6 +240,7 @@ public class AuthController : ControllerBase
                 u.Username,
                 u.FullName,
                 u.Email,
+                u.Gender,
                 u.Role,
                 u.IsActive,
                 u.SendEmail,
@@ -287,6 +289,7 @@ public class AuthController : ControllerBase
             u.Username,
             u.FullName,
             u.Email,
+            gender = u.Gender,
             u.Role,
             roles = extraRoles.Where(x => x.Key == u.Id).Select(x => x.Value).ToList(),
             u.IsActive,
@@ -417,6 +420,7 @@ public class AuthController : ControllerBase
             Username = request.Username,
             FullName = request.FullName,
             Email = request.Email,
+            Gender = request.Gender is "M" or "F" ? request.Gender : null,
             Role = request.Role,
             IsActive = true,
             SendEmail = true,
@@ -452,9 +456,15 @@ public class AuthController : ControllerBase
         }
         if (request.FullName != null) user.FullName = request.FullName.Trim();
         if (request.Email != null) user.Email = request.Email.Trim();
+        if (request.Gender != null)
+        {
+            var gender = request.Gender.Trim().ToUpperInvariant();
+            if (gender != "" && gender != "M" && gender != "F") return BadRequest("Genere non valido: usa M, F oppure lascia vuoto.");
+            user.Gender = gender == "" ? null : gender;
+        }
 
         _db.SaveChanges();
-        return Ok(new { user.Id, user.Username, user.FullName, user.Email, user.Role });
+        return Ok(new { user.Id, user.Username, user.FullName, user.Email, gender = user.Gender, user.Role });
     }
 
     // PUT /api/auth/users/{id}/toggle — attiva/disattiva utente
@@ -644,7 +654,7 @@ public class AuthController : ControllerBase
          } catch { /* colonna non ancora presente */ }
 
          return Ok(new {
-             user.Id, user.Username, user.FullName, user.Email, user.Role,
+             user.Id, user.Username, user.FullName, user.Email, user.Role, gender = user.Gender,
              hasAiKey      = !string.IsNullOrEmpty(user.AiApiKey),
              aiKeyEnabled  = user.AiKeyEnabled,
              aiEndpoint    = user.AiEndpoint,
@@ -753,6 +763,7 @@ public class AuthController : ControllerBase
             new Claim("fullName", user.FullName),
             new Claim("ambienteId", ambienteId.ToString())
         };
+        if (user.Gender is "M" or "F") claims.Add(new Claim("gender", user.Gender));
 
         // Roles come from the selected contract. The account role contributes only "Client" (see ContractRoles.TokenRoles):
         // the per-app permission matrix needs it, and it grants no powers. Admin/Developer/Editor/Bid Manager never come from the account.
@@ -891,7 +902,8 @@ public record CreateUserRequest(
     string FullName,
     string Email,
     string Password,
-    string Role
+    string Role,
+    string? Gender = null
 );
 
 // ============================================================
@@ -907,5 +919,5 @@ public record ResetPasswordRequest(string NewPassword);
 public record SaveAiKeyRequest(string? ApiKey);
 public record SaveAiSettingsRequest(string? ApiKey, string? Endpoint, string? Model, string? Style, string? AuthMode);
 public record AmbienteDto(int Id, string CodiceContratto, string Descrizione);
-public record UpdateUserRequest(string? Username, string? FullName, string? Email);
+public record UpdateUserRequest(string? Username, string? FullName, string? Email, string? Gender = null);
 public record SetThemeRequest(string Theme);

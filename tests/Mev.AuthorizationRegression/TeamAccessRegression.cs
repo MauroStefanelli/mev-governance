@@ -11,6 +11,7 @@ using MevGovernanceBackend.Services;
 // Un membro del Team puo' avere il suo account e il suo accesso al contratto creati in UN passo, dalla scheda del membro.
 public static class TeamAccessRegression
 {
+    static int rowsOf(IActionResult r) => JsonDocument.Parse(JsonSerializer.Serialize(((OkObjectResult)r).Value, new JsonSerializerOptions(JsonSerializerDefaults.Web))).RootElement.GetArrayLength();
     static JsonElement J(object? value) => JsonDocument.Parse(JsonSerializer.Serialize(value is ObjectResult o ? o.Value : value, new JsonSerializerOptions(JsonSerializerDefaults.Web))).RootElement;
 
     public static async Task Run(AppDbContext db, Action<bool, string> check)
@@ -91,6 +92,23 @@ public static class TeamAccessRegression
         var absences = new TeamAbsencesController(db) { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(ClaimTypes.NameIdentifier, account.Id.ToString()), new Claim(ClaimTypes.Name, "anna.rossi"), new Claim(ClaimTypes.Role, "Editor"), new Claim("ambienteId", env.Id.ToString()) }, "test")) } } };
         check(absences.SetDay(new(anna.Id, "2026-09-14", "X")) is OkObjectResult, "l'account appena creato modifica subito le PROPRIE ferie (la sua e-mail è quella della risorsa)");
         check(absences.SetDay(new(luca.Id, "2026-09-14", "X")) is ObjectResult { StatusCode: 403 }, "e non quelle degli altri");
+
+        // ---- l'anagrafica completa (costi, grade, CDC, e-mail, note) la leggono solo Admin e SuperAdmin ----
+        var costly = new TeamMember { AmbienteId = env.Id, Risorsa = "Costosa Persona", Ambito = "PM", Grade = "G7", Cdc = "CDC9", Practice = "Prac", Adrc = 111m, Cor = 222m, CorpId = "corp1", Email = "costosa@capgemini.com", Note = "nota riservata", DataIngresso = new DateOnly(2024, 1, 1), DataUscita = new DateOnly(2031, 1, 1) };
+        db.TeamMembers.Add(costly); db.SaveChanges();
+        string Raw(IActionResult r) => JsonSerializer.Serialize(((OkObjectResult)r).Value, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        var full = Raw(admin.GetAll()); check(full.Contains("\"cor\":222") && full.Contains("\"adrc\":111") && full.Contains("costosa@capgemini.com") && full.Contains("nota riservata") && full.Contains("\"grade\":\"G7\""), "un Admin riceve l'anagrafica COMPLETA (costi, grade, e-mail, note)");
+        check(Raw(super.GetAll()).Contains("\"cor\":222"), "e un SuperAdmin pure");
+        foreach (var role in new[] { "Editor", "Developer", "Bid Manager", "Client" })
+        {
+            var reduced = Raw(As(role, env.Id).GetAll()); var rows = JsonDocument.Parse(reduced).RootElement;
+            check(!reduced.Contains("222") && !reduced.Contains("111") && !reduced.Contains("costosa@capgemini.com") && !reduced.Contains("nota riservata") && !reduced.Contains("G7") && !reduced.Contains("CDC9") && !reduced.Contains("corp1") && !reduced.Contains("Prac"), $"{role}: nell'elenco del Team non arrivano costi, grade, CDC, practice, e-mail, corp id né note");
+            var one = rows.EnumerateArray().First(r => r.GetProperty("risorsa").GetString() == "Costosa Persona");
+            check(one.GetProperty("id").GetInt32() == costly.Id && one.GetProperty("ambito").GetString() == "PM" && one.GetProperty("dataIngresso").GetString() == "2024-01-01" && one.GetProperty("dataUscita").GetString() == "2031-01-01", $"{role}: riceve comunque id, nome, ambito e date di servizio (servono al calendario)");
+            check(one.EnumerateObject().Select(p => p.Name).OrderBy(x => x).SequenceEqual(new[] { "ambienteId", "ambito", "dataIngresso", "dataUscita", "id", "risorsa" }), $"{role}: i campi sono SOLO questi sei");
+        }
+        check(rowsOf(As("Editor", env.Id).GetAll()) == db.TeamMembers.Count(m => m.AmbienteId == env.Id), "l'elenco ridotto ha tutte le risorse del contratto, non meno");
+        check(!Raw(As("Editor", other.Id).GetAll()).Contains("Costosa Persona"), "e solo quelle del proprio contratto");
 
         // ---- cosa dice la scheda prima di creare ----
         var info = J(admin.GetAccess(anna.Id));
