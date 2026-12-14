@@ -73,7 +73,7 @@ export function readTeamTable(wb, parseDate) {
     headers.forEach((header, index) => {
       const cell = ws[XLSX.utils.encode_cell({ r, c: range.s.c + index })]; const text = cellText(cell); if (text) any = true;
       const field = fieldOf(header);
-      if (!field) { if (text) out.extra[header] = text; return; }
+      if (!field) { out.extra[header] = text; return; }       // anche se la cella e' vuota: la colonna c'e' e si puo' compilare dalla scheda
       if (!text) return;
       const raw = cell.v;
       if (field === 'adrc' || field === 'cor') out[field] = number(raw);

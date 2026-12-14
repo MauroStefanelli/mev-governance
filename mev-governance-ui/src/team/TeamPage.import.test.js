@@ -17,28 +17,32 @@ beforeEach(() => { localStorage.clear(); Object.values(service).forEach(fn => fn
 const show = () => render(<TeamPage ambienteId={1} onUnauthorized={() => {}} role="Admin" roles={['Admin']} />);
 const toggle = () => screen.getByRole('button', { name: /destaffati/ });
 
-describe('tasto «Mostra destaffati» / «Nascondi destaffati»', () => {
-  test('di partenza i destaffati sono nascosti; il tasto dice quanti sono e li mostra', async () => {
-    show(); await screen.findByText('Anna Rossi'); expect(toggle()).toHaveTextContent('Mostra destaffati (1)'); expect(toggle()).toHaveAttribute('aria-pressed', 'false'); expect(screen.queryByRole('region', { name: 'Team Destaffato' })).toBeNull(); expect(screen.queryByText('Luca Verdi')).toBeNull();
-    fireEvent.click(toggle()); const region = screen.getByRole('region', { name: 'Team Destaffato' }); expect(within(region).getByText('Luca Verdi')).toBeInTheDocument(); expect(within(region).queryByText('Gino Bianchi')).toBeNull(); expect(toggle()).toHaveTextContent('Nascondi destaffati (1)'); expect(toggle()).toHaveAttribute('aria-pressed', 'true');
+describe('una sola tabella: «Mostra destaffati» / «Nascondi destaffati»', () => {
+  const table = () => screen.getByRole('table', { name: 'Risorse del team' });
+  const names = () => within(table()).getAllByRole('row').slice(2).map(row => within(row).queryAllByRole('cell')[1]?.textContent ?? '');
+  test('di partenza la tabella ha solo gli attivi; «Mostra destaffati» aggiunge i destaffati NELLA STESSA tabella, «Nascondi destaffati» li toglie', async () => {
+    show(); await screen.findByText('Anna Rossi'); expect(screen.getAllByRole('table', { name: 'Risorse del team' })).toHaveLength(1); expect(names().join('|')).toBe('Anna Rossi|Gino Bianchi'); expect(toggle()).toHaveTextContent('Mostra destaffati (1)'); expect(toggle()).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(toggle()); expect(screen.getAllByRole('table', { name: 'Risorse del team' })).toHaveLength(1); expect(screen.queryByRole('region', { name: 'Team Destaffato' })).toBeNull(); expect(names().join('|')).toBe('Anna Rossi|Luca Verdidestaffato|Gino Bianchi'); expect(toggle()).toHaveTextContent('Nascondi destaffati (1)'); expect(toggle()).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(toggle()); expect(names().join('|')).toBe('Anna Rossi|Gino Bianchi'); expect(screen.queryByText('Luca Verdi')).toBeNull();
   });
-  test('un secondo clic li nasconde di nuovo', async () => {
-    show(); await screen.findByText('Anna Rossi'); fireEvent.click(toggle()); fireEvent.click(toggle()); expect(screen.queryByRole('region', { name: 'Team Destaffato' })).toBeNull(); expect(screen.queryByText('Luca Verdi')).toBeNull();
+  test('il destaffato si riconosce: etichetta «destaffato» e riga attenuata; gli attivi no', async () => {
+    show(); await screen.findByText('Anna Rossi'); fireEvent.click(toggle()); const rows = within(table()).getAllByRole('row'); const luca = rows.find(r => r.textContent.includes('Luca Verdi')); const anna = rows.find(r => r.textContent.includes('Anna Rossi'));
+    expect(within(luca).getByText('destaffato')).toBeInTheDocument(); expect(luca).toHaveAttribute('aria-label', 'Luca Verdi (destaffato)'); expect(luca.style.opacity).toBe('0.65'); expect(within(anna).queryByText('destaffato')).toBeNull(); expect(anna.style.opacity).toBe('1');
   });
-  test('chi ha una «Data Uscita» futura è ancora attivo e sta nel team attivo, non tra i destaffati', async () => {
-    show(); await screen.findByText('Anna Rossi'); expect(screen.getByText('Gino Bianchi')).toBeInTheDocument(); fireEvent.click(toggle()); expect(within(screen.getByRole('region', { name: 'Team Destaffato' })).queryByText('Gino Bianchi')).toBeNull();
+  test('chi ha una «Data Uscita» futura è ancora attivo: sempre in tabella, e non conta tra i destaffati', async () => {
+    show(); await screen.findByText('Gino Bianchi'); expect(toggle()).toHaveTextContent('(1)'); fireEvent.click(toggle()); const gino = within(table()).getAllByRole('row').find(r => r.textContent.includes('Gino Bianchi')); expect(within(gino).queryByText('destaffato')).toBeNull();
   });
   test('la scelta resta per la prossima volta', async () => {
-    const view = show(); await screen.findByText('Anna Rossi'); fireEvent.click(toggle()); view.unmount(); show(); await screen.findByText('Anna Rossi'); expect(toggle()).toHaveTextContent('Nascondi destaffati'); expect(screen.getByRole('region', { name: 'Team Destaffato' })).toBeInTheDocument();
+    const view = show(); await screen.findByText('Anna Rossi'); fireEvent.click(toggle()); view.unmount(); show(); await screen.findByText('Anna Rossi'); expect(toggle()).toHaveTextContent('Nascondi destaffati'); expect(screen.getByText('Luca Verdi')).toBeInTheDocument();
   });
-  test('il tasto c\'è anche se non ci sono destaffati, e dice 0 (così non sparisce)', async () => {
-    service.getTeam.mockResolvedValue([team[0]]); show(); await screen.findByText('Anna Rossi'); expect(toggle()).toHaveTextContent('Mostra destaffati (0)'); fireEvent.click(toggle()); expect(screen.getByRole('region', { name: 'Team Destaffato' })).toHaveTextContent('Nessuna risorsa');
+  test('il tasto c\'è anche senza destaffati e dice 0', async () => {
+    service.getTeam.mockResolvedValue([team[0]]); show(); await screen.findByText('Anna Rossi'); expect(toggle()).toHaveTextContent('Mostra destaffati (0)'); fireEvent.click(toggle()); expect(names()).toEqual(['Anna Rossi']);
   });
-  test('i destaffati contano la ricerca, e si aprono con il clic come le altre righe', async () => {
-    show(); await screen.findByText('Anna Rossi'); fireEvent.click(toggle()); fireEvent.change(screen.getByPlaceholderText(/Cerca risorsa/), { target: { value: 'verdi' } }); expect(toggle()).toHaveTextContent('(1)'); fireEvent.change(screen.getByPlaceholderText(/Cerca risorsa/), { target: { value: 'rossi' } }); expect(toggle()).toHaveTextContent('(0)');
-    fireEvent.change(screen.getByPlaceholderText(/Cerca risorsa/), { target: { value: '' } }); service.getTeamMemberAccess.mockResolvedValue({ memberId: 2, name: 'Luca Verdi', email: '', hasEmail: false, accounts: [], suggestedUsername: '' }); fireEvent.click(within(screen.getByRole('region', { name: 'Team Destaffato' })).getByText('Luca Verdi')); expect(screen.getByText('Modifica membro')).toBeInTheDocument();
+  test('la ricerca vale anche per i destaffati e le righe si aprono con il clic', async () => {
+    show(); await screen.findByText('Anna Rossi'); fireEvent.click(toggle()); fireEvent.change(screen.getByPlaceholderText(/Cerca risorsa/), { target: { value: 'verdi' } }); expect(toggle()).toHaveTextContent('(1)'); expect(names().join('|')).toBe('Luca Verdidestaffato');
+    service.getTeamMemberAccess.mockResolvedValue({ memberId: 2, name: 'Luca Verdi', email: '', hasEmail: false, accounts: [], suggestedUsername: '' }); fireEvent.click(screen.getByText('Luca Verdi')); expect(screen.getByText('Modifica membro')).toBeInTheDocument();
   });
-  test('i destaffati non entrano nei costi e nell\'elenco del calendario ferie', async () => {
+  test('i destaffati non entrano nei costi', async () => {
     show(); await screen.findByText('Anna Rossi'); expect(screen.getByText('2 risorse attive')).toBeInTheDocument(); fireEvent.click(toggle()); expect(screen.getByText('2 risorse attive')).toBeInTheDocument();
   });
 });
@@ -76,14 +80,24 @@ describe('Importa Excel: solo la tabella TEAM_LAVORO, tutte le colonne', () => {
   });
 });
 
-describe('«Altri dati dal file Excel» nella scheda del membro', () => {
-  test('la scheda mostra tutte le colonne del file che l\'app non ha come campi, in sola lettura', async () => {
-    service.getTeamMemberAccess.mockResolvedValue({ memberId: 1, name: 'Anna Rossi', email: '', hasEmail: false, accounts: [], suggestedUsername: '' }); show(); fireEvent.click(await screen.findByText('Anna Rossi'));
-    const list = await screen.findByRole('list', { hidden: true }).catch(() => null); const dl = document.querySelector('dl[aria-label="Altri dati dal file Excel"]'); expect(dl).not.toBeNull(); expect(screen.getByText('Altri dati dal file Excel (3)')).toBeInTheDocument();
-    ['Condivisione', 'NO', 'SEDE', 'Roma', 'Serial Number', 'ABC123'].forEach(t => expect(within(dl).getByText(t)).toBeInTheDocument()); expect(dl.querySelector('input,textarea')).toBeNull(); void list;
+describe('«Dati dettaglio Risorsa» nella scheda del membro', () => {
+  const open = async (name, id) => { service.getTeamMemberAccess.mockResolvedValue({ memberId: id, name, email: '', hasEmail: false, accounts: [], suggestedUsername: '' }); show(); fireEvent.click(await screen.findByText(name)); await screen.findByText('Modifica membro'); };
+  test('si chiama «Dati dettaglio Risorsa» e mostra tutte le colonne del file che l\'app non ha come campi, ognuna in un campo modificabile', async () => {
+    await open('Anna Rossi', 1); expect(screen.getByRole('heading', { name: 'Dati dettaglio Risorsa (3)' })).toBeInTheDocument(); expect(screen.queryByText(/Altri dati dal file Excel/)).toBeNull();
+    expect(screen.getByLabelText('Condivisione')).toHaveValue('NO'); expect(screen.getByLabelText('SEDE')).toHaveValue('Roma'); expect(screen.getByLabelText('Serial Number')).toHaveValue('ABC123'); ['Condivisione', 'SEDE', 'Serial Number'].forEach(l => expect(screen.getByLabelText(l)).toBeEnabled());
   });
-  test('chi non ha altri dati non vede la sezione, e salvando un membro i dati del file ripartono invariati', async () => {
-    service.getTeamMemberAccess.mockResolvedValue({ memberId: 3, name: 'Gino Bianchi', email: '', hasEmail: false, accounts: [], suggestedUsername: '' }); service.updateTeamMember.mockImplementation(async (id, body) => ({ id, ...body })); show(); fireEvent.click(await screen.findByText('Gino Bianchi')); await screen.findByText('Modifica membro'); expect(document.querySelector('dl[aria-label="Altri dati dal file Excel"]')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Annulla' })); fireEvent.click(screen.getByText('Anna Rossi')); await screen.findByText('Modifica membro'); fireEvent.click(screen.getByRole('button', { name: 'Salva' })); await waitFor(() => expect(service.updateTeamMember).toHaveBeenCalledTimes(1)); expect(service.updateTeamMember.mock.calls[0][1].extra).toEqual({ Condivisione: 'NO', SEDE: 'Roma', 'Serial Number': 'ABC123' });
+  test('modificando i dati e premendo Salva, la modifica parte con la scheda (e gli altri dati restano)', async () => {
+    service.updateTeamMember.mockImplementation(async (id, body) => ({ id, ...body })); await open('Anna Rossi', 1); fireEvent.change(screen.getByLabelText('SEDE'), { target: { value: 'Milano - Pharo' } }); fireEvent.change(screen.getByLabelText('Condivisione'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Salva' })); await waitFor(() => expect(service.updateTeamMember).toHaveBeenCalledTimes(1)); expect(service.updateTeamMember.mock.calls[0][1].extra).toEqual({ Condivisione: '', SEDE: 'Milano - Pharo', 'Serial Number': 'ABC123' });
+  });
+  test('senza modificare niente, Salva rimanda i dati com\'erano', async () => {
+    service.updateTeamMember.mockImplementation(async (id, body) => ({ id, ...body })); await open('Anna Rossi', 1); fireEvent.click(screen.getByRole('button', { name: 'Salva' })); await waitFor(() => expect(service.updateTeamMember).toHaveBeenCalledTimes(1)); expect(service.updateTeamMember.mock.calls[0][1].extra).toEqual({ Condivisione: 'NO', SEDE: 'Roma', 'Serial Number': 'ABC123' });
+  });
+  test('annullare non salva niente, e riaprendo la scheda i valori sono quelli di prima', async () => {
+    await open('Anna Rossi', 1); fireEvent.change(screen.getByLabelText('SEDE'), { target: { value: 'Torino' } }); fireEvent.click(screen.getByRole('button', { name: 'Annulla' })); expect(service.updateTeamMember).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('Anna Rossi')); await screen.findByText('Modifica membro'); expect(screen.getByLabelText('SEDE')).toHaveValue('Roma');
+  });
+  test('chi non ha dati di dettaglio non vede la sezione', async () => {
+    await open('Gino Bianchi', 3); expect(screen.queryByRole('heading', { name: /Dati dettaglio Risorsa/ })).toBeNull();
   });
 });

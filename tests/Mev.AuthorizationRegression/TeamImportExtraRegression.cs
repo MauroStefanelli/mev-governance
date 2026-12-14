@@ -53,10 +53,17 @@ public static class TeamImportExtraRegression
         admin.Update(pino.Id, new TeamMemberRequest { Risorsa = "Pino Vecchio", Extra = new() { ["Note"] = "x" } });
         check(Reload("Pino Vecchio", env.Id).Extra!.Count == 1 && Reload("Pino Vecchio", env.Id).Extra!["Note"] == "x", "con «extra» nella richiesta si sostituiscono");
 
+        // ---- «Dati dettaglio Risorsa» modificabili: dalla scheda si cambia un valore, se ne svuota un altro, e si rilegge cosi' ----
+        var edited = Reload("Anna Rossi", env.Id);
+        admin.Update(edited.Id, new TeamMemberRequest { Risorsa = "Anna Rossi", Extra = new() { ["SEDE"] = "Torino", ["Telelavoro"] = "", ["Nuova"] = "x" } });
+        var afterEdit = Reload("Anna Rossi", env.Id).Extra!;
+        check(afterEdit["SEDE"] == "Torino" && afterEdit["Telelavoro"] == "" && afterEdit["Nuova"] == "x" && afterEdit.Count == 3, "dalla scheda si modifica un dato di dettaglio, si svuota un campo (la colonna resta) e il valore nuovo si rilegge dal database");
+        check(J(admin.GetAll()).EnumerateArray().First(r => r.GetProperty("risorsa").GetString() == "Anna Rossi").GetProperty("extra").GetProperty("SEDE").GetString() == "Torino", "e l'elenco lo restituisce modificato");
+
         // ---- pulizia di cio' che arriva ----
         admin.Create(new TeamMemberRequest { Risorsa = "Pulita Persona", Extra = new() { [" Sede "] = "  Roma  ", [""] = "senza nome", ["Vuota"] = "   ", ["sede"] = "doppia", [new string('K', 200)] = "chiave lunga", ["Lunga"] = new string('V', 900) } });
         var clean = Reload("Pulita Persona", env.Id).Extra!;
-        check(clean["Sede"] == "Roma" && !clean.ContainsKey("") && !clean.ContainsKey("Vuota") && clean.Count == 3, "intestazioni e valori puliti dagli spazi; vuoti e ripetute (anche con altre maiuscole) scartati");
+        check(clean["Sede"] == "Roma" && !clean.ContainsKey("") && clean.ContainsKey("Vuota") && clean["Vuota"] == "" && clean.Count == 4, "intestazioni e valori puliti dagli spazi; intestazioni vuote e ripetute (anche con altre maiuscole) scartate; una colonna con valore vuoto resta (si puo' compilare)");
         check(clean.Keys.Any(k => k.Length == TeamMember.MaxExtraKey) && clean["Lunga"].Length == TeamMember.MaxExtraValue, "intestazioni e valori troppo lunghi sono accorciati a un limite");
         var many = new Dictionary<string, string?>(); for (var i = 0; i < 400; i++) many["Col" + i] = "v";
         admin.Create(new TeamMemberRequest { Risorsa = "Tante Colonne", Extra = many }); check(Reload("Tante Colonne", env.Id).Extra!.Count == TeamMember.MaxExtraColumns, "il numero di colonne e' limitato: non si salva un file qualunque");

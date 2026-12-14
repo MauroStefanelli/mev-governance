@@ -43,7 +43,7 @@ public class TeamMember
         set => ExtraJson = value == null ? null : JsonSerializer.Serialize(value);
     }
 
-    // Pulisce l'elenco che arriva dall'esterno: niente intestazioni vuote o ripetute, niente valori vuoti, lunghezze e numero limitati (non si salva un file qualunque).
+    // Pulisce l'elenco che arriva dall'esterno: niente intestazioni vuote o ripetute, lunghezze e numero limitati (non si salva un file qualunque). I valori vuoti restano: la colonna c'e' e si puo' compilare.
     public const int MaxExtraColumns = 150, MaxExtraKey = 80, MaxExtraValue = 500;
     public static Dictionary<string, string>? CleanExtra(IDictionary<string, string?>? source)
     {
@@ -52,7 +52,7 @@ public class TeamMember
         foreach (var (rawKey, rawValue) in source)
         {
             var key = (rawKey ?? "").Trim(); var value = (rawValue ?? "").Trim();
-            if (key.Length == 0 || value.Length == 0 || clean.ContainsKey(key)) continue;
+            if (key.Length == 0 || clean.ContainsKey(key)) continue;
             if (clean.Count >= MaxExtraColumns) break;
             clean[key.Length > MaxExtraKey ? key[..MaxExtraKey] : key] = value.Length > MaxExtraValue ? value[..MaxExtraValue] : value;
         }

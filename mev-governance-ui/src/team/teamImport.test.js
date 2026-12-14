@@ -56,8 +56,8 @@ describe('quali colonne si importano', () => {
     const head = ['Risorse', 'Note extra', 'Note extra']; const bytes = await buildWorkbook({ sheets: [{ name: 'F', rows: [head, ['Rossi Anna', 'a', 'b']], table: { name: 'TEAM_LAVORO' } }] });
     expect((await read(bytes)).rows[0].extra).toEqual({ 'Note extra': 'a', 'Note extra (2)': 'b' });
   });
-  test('le celle vuote non creano voci; una colonna senza intestazione prende un nome', async () => {
-    const bytes = await buildWorkbook({ sheets: [{ name: 'F', rows: [['Risorse', '', 'Sede'], ['Rossi Anna', 'x', '']], table: { name: 'TEAM_LAVORO' } }] }); expect((await read(bytes)).rows[0].extra).toEqual({ 'Colonna 2': 'x' });
+  test('una colonna con la cella vuota resta tra i dati di dettaglio (vuota, da compilare); una colonna senza intestazione prende un nome', async () => {
+    const bytes = await buildWorkbook({ sheets: [{ name: 'F', rows: [['Risorse', '', 'Sede'], ['Rossi Anna', 'x', '']], table: { name: 'TEAM_LAVORO' } }] }); expect((await read(bytes)).rows[0].extra).toEqual({ 'Colonna 2': 'x', Sede: '' });
   });
   test('un valore vuoto o un campo non compilato non cancella niente: i numeri restano vuoti, la percentuale 100', async () => {
     const [r] = (await read(await team([person(1, 'Rossi Anna', { ADRC: '', COR: '', 'Data ingresso': '' })]))).rows; expect(r.adrc).toBeNull(); expect(r.cor).toBeNull(); expect(r.dataIngresso).toBeNull(); expect(r.percImpegno).toBe(100);
@@ -73,7 +73,7 @@ describe('% Impegno e celle in errore', () => {
     const bytes = await buildWorkbook({ sheets: [{ name: 'F', rows: [['Risorse', '% allocazione'], ['A', '100%']], table: { name: 'TEAM_LAVORO' } }] }); const [r] = (await read(bytes)).rows; expect(r.percImpegno).toBe(100); expect(r.extra).toEqual({ '% allocazione': '100%' });
   });
   test('una cella con un errore di Excel (#N/D, #RIF!) non diventa un dato: resta vuota', async () => {
-    const bytes = await buildWorkbook({ sheets: [{ name: 'F', rows: [['Risorse', 'Sede', 'Grade'], ['A', { t: 'e', v: 42, w: '#N/D' }, { t: 'e', v: 23, w: '#REF!' }]], table: { name: 'TEAM_LAVORO' } }] }); const [r] = (await read(bytes)).rows; expect(r.extra).toEqual({}); expect(r.grade).toBe('');
+    const bytes = await buildWorkbook({ sheets: [{ name: 'F', rows: [['Risorse', 'Sede', 'Grade'], ['A', { t: 'e', v: 42, w: '#N/D' }, { t: 'e', v: 23, w: '#REF!' }]], table: { name: 'TEAM_LAVORO' } }] }); const [r] = (await read(bytes)).rows; expect(r.extra).toEqual({ Sede: '' }); expect(r.grade).toBe('');
   });
 });
 

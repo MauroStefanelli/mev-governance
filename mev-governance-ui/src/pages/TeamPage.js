@@ -2,6 +2,8 @@ import React, { useEffect, useState, useCallback } from "react";
 import { fmtItIT } from '../utils';
 import * as XLSX from "xlsx";
 import { readTeamTable, readWorkbook, TEAM_TABLE } from "../team/teamImport";
+import ColumnFilter from "../team/ColumnFilter";
+import { TABLE_COLUMNS, FILTER_COLUMNS, cellText, filterRows, hasFilters, optionsFor, nextSort, sortRows, downloadTeamExcel } from "../team/teamTable";
 import AbsencesPanel from "../team/AbsencesPanel";
 import TeamAccessSection from "../team/TeamAccessSection";
 import { getTeam, createTeamMember, updateTeamMember, deleteTeamMember, importTeam } from "../services/mevService";
@@ -46,20 +48,6 @@ const EMPTY_FORM = {
   adrc: "", cor: "", percImpegno: 100, corpId: "", email: "",
   dataIngresso: "", dataUscita: "",
 };
-// Colonne mostrate in tabella (ridotte)
-const COLS = [
-  { key: "risorsa",          label: "Risorsa",           required: true, minW: 140 },
-  { key: "ambito",           label: "Ambito",                            minW: 100 },
-  { key: "posteApplication", label: "Poste App.",                        minW: 100 },
-  { key: "grade",            label: "GRADE",                             minW: 70  },
-  { key: "adrc",             label: "ADRC (€)",          euro: true,     minW: 100 },
-  { key: "cor",              label: "COR (€)",           euro: true,     minW: 100 },
-  { key: "percImpegno",      label: "% Impegno",         perc: true,     minW: 90  },
-  { key: "corpId",           label: "Corp ID",                           minW: 80  },
-  { key: "dataIngresso",     label: "Data Ingresso",     date: true,     minW: 110 },
-  { key: "dataUscita",       label: "Data Uscita",       date: true,     minW: 110 },
-];
-
 // Tutti i campi per il modale di edit/creazione
 const ALL_FORM_COLS = [
   { key: "risorsa",          label: "Risorsa",           required: true },
@@ -106,17 +94,25 @@ function Badge({ children, color = "#6b7280", bg = "#f3f4f6" }) {
   );
 }
 
-// ── Altri dati: le colonne del file Excel che l'app non ha come campi (Condivisione, Certificazioni, Serial Number, Sede, Telelavoro...), in sola lettura ──
-function ExtraData({ extra }) {
+// ── Dati dettaglio Risorsa: le colonne del file Excel che l'app non ha come campi (Condivisione, Certificazioni, Serial Number, Sede, Telelavoro...). Tutte modificabili e salvate con la scheda. ──
+function DetailData({ extra, onChange }) {
   const entries = Object.entries(extra && typeof extra === "object" ? extra : {});
   if (!entries.length) return null;
   return (
-    <details style={{ marginTop: "18px", border: "1px solid #e5e7eb", borderRadius: "10px", padding: "10px 14px", background: "#fafafa" }}>
-      <summary style={{ cursor: "pointer", fontSize: "12px", fontWeight: 700, color: "#475569" }}>Altri dati dal file Excel ({entries.length})</summary>
-      <dl aria-label="Altri dati dal file Excel" style={{ margin: "10px 0 0", display: "grid", gridTemplateColumns: "minmax(120px, 220px) 1fr", gap: "4px 14px", fontSize: "12px" }}>
-        {entries.map(([key, value]) => (<React.Fragment key={key}><dt style={{ color: "#64748b", fontWeight: 600 }}>{key}</dt><dd style={{ margin: 0, color: "#0f172a", wordBreak: "break-word" }}>{String(value)}</dd></React.Fragment>))}
-      </dl>
-    </details>
+    <section aria-labelledby="detail-title" style={{ marginTop: "18px", border: "1px solid #e5e7eb", borderRadius: "10px", padding: "12px 14px", background: "#fafafa" }}>
+      <h4 id="detail-title" style={{ margin: "0 0 10px", fontSize: "12px", fontWeight: 800, color: "#475569", textTransform: "uppercase", letterSpacing: "0.5px" }}>Dati dettaglio Risorsa ({entries.length})</h4>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "10px 12px" }}>
+        {entries.map(([key, value], index) => {
+          const id = `detail-${index}`;
+          return (
+            <div key={key} style={{ width: "calc(33% - 9px)", minWidth: "160px" }}>
+              <label htmlFor={id} style={{ display: "block", fontSize: "10px", fontWeight: 700, color: "#6b7280", marginBottom: "4px", textTransform: "uppercase", letterSpacing: "0.5px", overflowWrap: "anywhere" }}>{key}</label>
+              <input id={id} value={value ?? ""} maxLength={500} onChange={e => onChange(key, e.target.value)} style={inputSt()} />
+            </div>
+          );
+        })}
+      </div>
+    </section>
   );
 }
 
@@ -198,7 +194,7 @@ function MemberModal({ initial, onClose, onSave, onDelete, canGrantAccess, onUna
         <div style={{ display: "flex", flexWrap: "wrap", gap: "12px" }}>
           {ALL_FORM_COLS.map(col => <Field key={col.key} col={col} />)}
         </div>
-        <ExtraData extra={form.extra} />
+        <DetailData extra={form.extra} onChange={(key, value) => setForm(p => ({ ...p, extra: { ...(p.extra || {}), [key]: value } }))} />
         {canGrantAccess && <TeamAccessSection member={initial ? { id: initial.id, email: initial.email } : null} onUnauthorized={onUnauthorized} />}
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", marginTop: "24px", paddingTop: "20px", borderTop: "1px solid #f1f5f9" }}>
           <div>
@@ -222,46 +218,60 @@ function MemberModal({ initial, onClose, onSave, onDelete, canGrantAccess, onUna
 
 const inputSt = () => ({ width: "100%", padding: "8px 10px", border: "1px solid #e5e7eb", borderRadius: "8px", fontSize: "13px", boxSizing: "border-box", background: "#fafafa", outline: "none" });
 
-// ── Tabella risorse ────────────────────────────────────────────────────────────
-function TeamTable({ rows, onEdit, dimmed }) {
-  if (rows.length === 0) return (
-    <div style={{ textAlign: "center", padding: "40px", color: "#94a3b8", fontSize: "14px" }}>
-      Nessuna risorsa
-    </div>
-  );
+// ── Tabella risorse: attivi e destaffati insieme; intestazioni ordinabili e filtri a selezione su sei colonne ──
+function TeamTable({ rows, allRows, sort, filters, onSort, onFilter, onEdit, isActive }) {
+  const filterable = new Set(FILTER_COLUMNS.map(c => c.key));
+  const sortMark = (key) => (sort?.key === key ? (sort.dir === "asc" ? " ▲" : " ▼") : "");
   return (
     <div style={{ overflowX: "auto" }}>
-      <table style={{ width: "100%", borderCollapse: "collapse", tableLayout: "auto" }}>
+      <table style={{ width: "100%", borderCollapse: "collapse", tableLayout: "auto" }} aria-label="Risorse del team">
         <thead>
           <tr>
             <th style={thSt()}>#</th>
-            {COLS.map(c => <th key={c.key} style={{ ...thSt(), minWidth: c.minW }}>{c.label}</th>)}
+            {TABLE_COLUMNS.map(c => (
+              <th key={c.key} style={{ ...thSt(), minWidth: c.minW }} aria-sort={sort?.key === c.key ? (sort.dir === "asc" ? "ascending" : "descending") : (filterable.has(c.key) ? "none" : undefined)}>
+                {filterable.has(c.key)
+                  ? <button type="button" onClick={() => onSort(c.key)} title={`Ordina per ${c.label}`} style={{ all: "unset", cursor: "pointer", font: "inherit", textTransform: "inherit", letterSpacing: "inherit", color: sort?.key === c.key ? "#1d4ed8" : "inherit" }}>{c.label}{sortMark(c.key)}</button>
+                  : c.label}
+              </th>
+            ))}
+          </tr>
+          <tr>
+            <th style={{ ...thSt(), top: 33, padding: "4px 6px" }} />
+            {TABLE_COLUMNS.map(c => (
+              <th key={c.key} style={{ ...thSt(), top: 33, padding: "4px 6px", background: "#fff", textTransform: "none", fontWeight: 400 }}>
+                {filterable.has(c.key) && <ColumnFilter ariaLabel={c.label} placeholder="Tutti" options={optionsFor(allRows, filters, c.key)} selected={filters[c.key] || []} onChange={values => onFilter(c.key, values)} />}
+              </th>
+            ))}
           </tr>
         </thead>
         <tbody>
-          {rows.map((r, idx) => (
-            <tr key={r.id}
-              onClick={() => onEdit(r)}
-              style={{ opacity: dimmed ? 0.65 : 1, background: idx % 2 === 0 ? "#fff" : "#f8fafc", cursor: "pointer" }}
-              onMouseEnter={e => e.currentTarget.style.background = "#eff6ff"}
-              onMouseLeave={e => e.currentTarget.style.background = idx % 2 === 0 ? "#fff" : "#f8fafc"}>
-              <td style={{ ...tdSt(), color: "#cbd5e1", fontSize: "11px", textAlign: "center" }}>{idx + 1}</td>
-              {COLS.map(c => (
-                <td key={c.key} style={{ ...tdSt(), overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                  {c.euro
-                    ? <span style={{ fontWeight: 600, color: "#0ea5e9" }}>{fmtEuro(r[c.key])}</span>
-                    : c.perc
-                      ? <Badge color={Number(r[c.key]) < 100 ? "#d97706" : "#16a34a"} bg={Number(r[c.key]) < 100 ? "#fef3c7" : "#dcfce7"}>{Number(r[c.key]) || 100}%</Badge>
-                      : c.date
-                        ? <span style={{ color: "#64748b", fontSize: "12px" }}>{fmtDate(r[c.key])}</span>
-                        : c.mail && r[c.key]
-                          ? <a href={`mailto:${r[c.key]}`} style={{ color: "#2563eb", textDecoration: "none" }} onClick={e => e.stopPropagation()}>{r[c.key]}</a>
-                          : <span>{r[c.key] ?? ""}</span>
-                  }
-                </td>
-              ))}
-            </tr>
-          ))}
+          {rows.length === 0 && <tr><td colSpan={TABLE_COLUMNS.length + 1} style={{ textAlign: "center", padding: "40px", color: "#94a3b8", fontSize: "14px" }}>Nessuna risorsa</td></tr>}
+          {rows.map((r, idx) => {
+            const active = isActive(r);
+            return (
+              <tr key={r.id}
+                onClick={() => onEdit(r)}
+                aria-label={active ? undefined : `${r.risorsa} (destaffato)`}
+                style={{ opacity: active ? 1 : 0.65, background: idx % 2 === 0 ? "#fff" : "#f8fafc", cursor: "pointer" }}
+                onMouseEnter={e => e.currentTarget.style.background = "#eff6ff"}
+                onMouseLeave={e => e.currentTarget.style.background = idx % 2 === 0 ? "#fff" : "#f8fafc"}>
+                <td style={{ ...tdSt(), color: "#cbd5e1", fontSize: "11px", textAlign: "center" }}>{idx + 1}</td>
+                {TABLE_COLUMNS.map(c => (
+                  <td key={c.key} style={{ ...tdSt(), overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {c.euro
+                      ? <span style={{ fontWeight: 600, color: "#0ea5e9" }}>{fmtEuro(r[c.key])}</span>
+                      : c.perc
+                        ? <Badge color={Number(r[c.key]) < 100 ? "#d97706" : "#16a34a"} bg={Number(r[c.key]) < 100 ? "#fef3c7" : "#dcfce7"}>{Number(r[c.key]) || 100}%</Badge>
+                        : c.type === "date"
+                          ? <span style={{ color: "#64748b", fontSize: "12px" }}>{fmtDate(r[c.key])}</span>
+                          : <span>{r[c.key] ?? ""}</span>}
+                    {c.key === "risorsa" && !active && <span style={{ marginLeft: 8, fontSize: 10, fontWeight: 700, color: "#64748b", background: "#f1f5f9", borderRadius: 6, padding: "1px 6px" }}>destaffato</span>}
+                  </td>
+                ))}
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>
@@ -307,9 +317,16 @@ export default function TeamPage({ onUnauthorized, ambienteId, role, roles }) {
 
   // ── Filtro e split ─────────────────────────────────────────────────────────
   const q = search.trim().toLowerCase();
-  const filtered = rows.filter(r => !q || COLS.some(c => String(r[c.key] ?? "").toLowerCase().includes(q)));
+  const filtered = rows.filter(r => !q || TABLE_COLUMNS.some(c => cellText(r, c.key).toLowerCase().includes(q)));
   const attivi      = filtered.filter(isAttiva);
   const destaffati  = filtered.filter(r => !isAttiva(r));
+  // Una sola tabella: gli attivi sempre, i destaffati solo dopo «Mostra destaffati». I filtri a selezione e l'ordinamento valgono su quello che c'e' nella tabella.
+  const [filters, setFilters] = useState({});
+  const [sort, setSort] = useState(null);
+  const inTable = showDestaffati ? filtered : attivi;
+  const visibleRows = sortRows(filterRows(inTable, filters), sort);
+  const setFilter = (key, values) => setFilters(prev => ({ ...prev, [key]: values }));
+  const resetFilters = () => { setFilters({}); setSort(null); };
 
   // ── KPI (solo attivi nella ricerca corrente) ───────────────────────────────
   const costoGiorno = attivi.reduce((s, r) => s + costoEffettivo(r), 0);
@@ -334,6 +351,11 @@ export default function TeamPage({ onUnauthorized, ambienteId, role, roles }) {
   };
 
   // Import: si legge SOLO la tabella Excel «TEAM_LAVORO» e se ne importano tutte le colonne (le non note all'app restano in «Altri dati» della scheda).
+  const handleExport = () => {
+    try { downloadTeamExcel(visibleRows, { filters, search, includeDestaffati: showDestaffati }); }
+    catch (e) { alert(`Errore export: ${e.message}`); }
+  };
+
   const handleImport = (e) => {
     const file = e.target.files?.[0]; if (!file) return;
     e.target.value = ""; setImporting(true); setImportResult(null);
@@ -422,6 +444,11 @@ export default function TeamPage({ onUnauthorized, ambienteId, role, roles }) {
             {showDestaffati ? "🙈 Nascondi destaffati" : "👁 Mostra destaffati"} ({destaffati.length})
           </button>
           {importResult && <span style={{ fontSize: "12px", color: "#16a34a", fontWeight: 700, background: "#dcfce7", padding: "4px 10px", borderRadius: "6px" }}>{importResult}</span>}
+          <button type="button" onClick={handleExport} disabled={visibleRows.length === 0}
+            title="Scarica in Excel le righe che vedi nella tabella (con i filtri, la ricerca e i destaffati come sono ora)"
+            style={{ padding: "9px 16px", display: "inline-flex", alignItems: "center", gap: "6px", cursor: visibleRows.length ? "pointer" : "not-allowed", border: "1px solid #e2e8f0", borderRadius: "10px", fontSize: "13px", fontWeight: 600, color: "#374151", background: "#f8fafc", opacity: visibleRows.length ? 1 : 0.5 }}>
+            ↓ Esporta Excel
+          </button>
           <label style={{ padding: "9px 16px", display: "inline-flex", alignItems: "center", gap: "6px", cursor: "pointer", border: "1px solid #e2e8f0", borderRadius: "10px", fontSize: "13px", fontWeight: 600, color: "#374151", background: "#f8fafc" }}>
             {importing ? "⏳ Importazione…" : "📥 Importa Excel"}
             <input type="file" accept=".xlsx,.xls" onChange={handleImport} style={{ display: "none" }} disabled={importing} />
@@ -433,29 +460,19 @@ export default function TeamPage({ onUnauthorized, ambienteId, role, roles }) {
         </div>
       </div>
 
-      {/* ── Tabella attivi ── */}
+      {/* ── Tabella unica: attivi e (dopo «Mostra destaffati») destaffati ── */}
       <div style={{ background: "#fff", borderRadius: "16px", border: "1px solid #e2e8f0", overflow: "hidden", boxShadow: "0 2px 12px rgba(0,0,0,0.05)", marginBottom: "24px" }}>
-        <div style={{ padding: "16px 20px", borderBottom: "1px solid #f1f5f9", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+        <div style={{ padding: "16px 20px", borderBottom: "1px solid #f1f5f9", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
           <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
             <span style={{ width: "10px", height: "10px", borderRadius: "50%", background: "#22c55e", display: "inline-block" }} />
-            <span style={{ fontWeight: 700, fontSize: "15px", color: "#0f172a" }}>Team Attivo</span>
-            <Badge color="#16a34a" bg="#dcfce7">{attivi.length}</Badge>
+            <span style={{ fontWeight: 700, fontSize: "15px", color: "#0f172a" }}>{showDestaffati ? "Team (attivo e destaffato)" : "Team Attivo"}</span>
+            <Badge color="#16a34a" bg="#dcfce7">{visibleRows.length}</Badge>
+            {(hasFilters(filters) || sort) && <span style={{ fontSize: 12, color: "#64748b" }}>di {inTable.length}</span>}
           </div>
+          {(hasFilters(filters) || sort) && <button type="button" onClick={resetFilters} style={{ padding: "5px 12px", borderRadius: 8, border: "1px solid #e2e8f0", background: "#f8fafc", fontSize: 12, fontWeight: 600, cursor: "pointer", color: "#374151" }}>Reset filtri e ordine</button>}
         </div>
-        <TeamTable rows={attivi} onEdit={r => setModal({ mode: "edit", row: r })} dimmed={false} />
+        <TeamTable rows={visibleRows} allRows={inTable} sort={sort} filters={filters} onSort={key => setSort(prev => nextSort(prev, key))} onFilter={setFilter} onEdit={r => setModal({ mode: "edit", row: r })} isActive={isAttiva} />
       </div>
-
-      {/* ── Tabella destaffati (si mostra o si nasconde con il tasto nella barra) ── */}
-      {showDestaffati && (
-        <div role="region" aria-label="Team Destaffato" style={{ background: "#fff", borderRadius: "16px", border: "1px solid #e2e8f0", overflow: "hidden", boxShadow: "0 2px 12px rgba(0,0,0,0.05)" }}>
-          <div style={{ padding: "16px 20px", borderBottom: "1px solid #f1f5f9", display: "flex", alignItems: "center", gap: "10px" }}>
-            <span style={{ width: "10px", height: "10px", borderRadius: "50%", background: "#94a3b8", display: "inline-block" }} />
-            <span style={{ fontWeight: 700, fontSize: "15px", color: "#64748b" }}>Team Destaffato</span>
-            <Badge color="#64748b" bg="#f1f5f9">{destaffati.length}</Badge>
-          </div>
-          <TeamTable rows={destaffati} onEdit={r => setModal({ mode: "edit", row: r })} dimmed={true} />
-        </div>
-      )}
 
       {/* ── Modale ── */}
       </div>}

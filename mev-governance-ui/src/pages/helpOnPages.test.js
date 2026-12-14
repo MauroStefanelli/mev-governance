@@ -64,7 +64,7 @@ describe('every «?» on the other pages', () => {
     ['AdminPage.js', 'GarePage.js'].forEach(file => expect(fs.readFileSync(path.join(SRC, 'pages', file), 'utf8')).toMatch(/background: "#fff", borderRadius: "50%"[^>]*><HelpHint/));
   });
   // A label like «Importa Excel» exists on several pages: the generic check cannot tell whether it is still on THE page the help is about. For every page, each button the help quotes must be in that page's own source.
-  const OWN = { grafici: ['ChartPage', ['Mostra tutti', 'Release', 'Applicativo', 'Anno']], team: ['TeamPage', ['Importa Excel', 'Cerca risorsa, ambito, specialità…', 'Nuovo membro', 'Modifica membro']],
+  const OWN = { grafici: ['ChartPage', ['Mostra tutti', 'Release', 'Applicativo', 'Anno']], team: ['TeamPage', ['Importa Excel', 'Esporta Excel', 'Cerca risorsa, ambito, specialità…', 'Nuovo membro', 'Modifica membro', 'Mostra destaffati']],
     report: ['ReportAvanzamentiPage', ['Salva tutto', 'Importa da Excel', 'Elimina dati', 'Applica']], contratti: ['ContrattiPage', ['Ricalcola', 'Pianificazione Release', 'Importa Excel']], consumoTow: ['ConsumoTowAdminPage', ['Ricalcola da MEV', 'Nuovo Contratto', 'Modifica', 'RTI & SUBCO']],
     tools: ['ToolsPage', ['Carica Ordine', 'Carica Verbale', 'Ordini Caricati', 'Verbali Caricati', 'Esporta in Excel', 'Sveglia Parser']], mevPagina: ['MevPage', ['Totale Fornitura', 'Totale ODA', 'Da Ordinare', 'Totale SUBCO', 'Esporta Excel', 'Reset filtri']],
     mevAllineamento: ['MevPage', ['Carica Excel', 'Allinea Dati', 'Annulla ultimo Align']], mevcapPagina: ['MevCapPage', ['Nuovo GoTo', 'Esporta Excel', 'Colonne fisse']], gare: ['GarePage', ['Nuova Gara', 'Carica e analizza capitolato PDF', 'Genera bozza di risposta per il lotto']],
