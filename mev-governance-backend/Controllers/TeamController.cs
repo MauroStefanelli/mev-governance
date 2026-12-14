@@ -69,6 +69,7 @@ public class TeamController : BaseController
         item.DataIngresso     = req.DataIngresso;
         item.DataUscita       = req.DataUscita;
         item.PercImpegno      = req.PercImpegno ?? 100;
+        if (req.Extra != null) item.Extra = TeamMember.CleanExtra(req.Extra);       // senza «Extra» nella richiesta i dati del file restano com'erano
 
         _db.SaveChanges();
         return Ok(item);
@@ -105,7 +106,7 @@ public class TeamController : BaseController
             if (byName.TryGetValue(Services.AbsenceCalendar.NameKey(fresh.Risorsa), out var queue) && queue.Count > 0)
             {
                 var current = queue.Dequeue(); kept.Add(current.Id);
-                fresh.Id = current.Id; _db.Entry(current).CurrentValues.SetValues(fresh);
+                fresh.Id = current.Id; if (req.Extra == null) fresh.ExtraJson = current.ExtraJson; _db.Entry(current).CurrentValues.SetValues(fresh);
             }
             else _db.TeamMembers.Add(fresh);
         }
@@ -209,6 +210,7 @@ public class TeamController : BaseController
         DataIngresso     = req.DataIngresso,
         DataUscita       = req.DataUscita,
         PercImpegno      = req.PercImpegno ?? 100,
+        Extra            = TeamMember.CleanExtra(req.Extra),
     };
 }
 
@@ -230,4 +232,5 @@ public class TeamMemberRequest
     public DateOnly? DataIngresso     { get; set; }
     public DateOnly? DataUscita       { get; set; }
     public decimal?  PercImpegno      { get; set; }
+    public Dictionary<string, string?>? Extra { get; set; }
 }

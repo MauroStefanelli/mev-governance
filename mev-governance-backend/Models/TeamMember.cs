@@ -1,3 +1,7 @@
+using System.ComponentModel.DataAnnotations.Schema;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
 namespace MevGovernanceBackend.Models;
 
 public class TeamMember
@@ -21,4 +25,37 @@ public class TeamMember
     public DateOnly? DataIngresso { get; set; }
     public DateOnly? DataUscita { get; set; }
     public decimal PercImpegno { get; set; } = 100;
+
+    // Le colonne del file Excel del Team che l'app non ha come campi propri (Condivisione, Certificazioni, Serial Number, Sede, Telelavoro...): si salvano tutte, come testo, per intestazione.
+    // Nel database e' un solo campo di testo (JSON); nell'API e' un elenco «intestazione -> valore».
+    [Column("Extra")]
+    [JsonIgnore]
+    public string? ExtraJson { get; set; }
+
+    [NotMapped]
+    public Dictionary<string, string>? Extra
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(ExtraJson)) return null;
+            try { return JsonSerializer.Deserialize<Dictionary<string, string>>(ExtraJson); } catch (JsonException) { return null; }
+        }
+        set => ExtraJson = value == null ? null : JsonSerializer.Serialize(value);
+    }
+
+    // Pulisce l'elenco che arriva dall'esterno: niente intestazioni vuote o ripetute, niente valori vuoti, lunghezze e numero limitati (non si salva un file qualunque).
+    public const int MaxExtraColumns = 150, MaxExtraKey = 80, MaxExtraValue = 500;
+    public static Dictionary<string, string>? CleanExtra(IDictionary<string, string?>? source)
+    {
+        if (source == null) return null;
+        var clean = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (rawKey, rawValue) in source)
+        {
+            var key = (rawKey ?? "").Trim(); var value = (rawValue ?? "").Trim();
+            if (key.Length == 0 || value.Length == 0 || clean.ContainsKey(key)) continue;
+            if (clean.Count >= MaxExtraColumns) break;
+            clean[key.Length > MaxExtraKey ? key[..MaxExtraKey] : key] = value.Length > MaxExtraValue ? value[..MaxExtraValue] : value;
+        }
+        return clean;
+    }
 }

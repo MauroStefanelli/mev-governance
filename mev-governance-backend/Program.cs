@@ -432,6 +432,7 @@ using (var scope = app.Services.CreateScope())
                 ALTER TABLE ""{sch}"".""TeamMembers"" ADD COLUMN IF NOT EXISTS ""DataIngresso"" DATE NULL;
                 ALTER TABLE ""{sch}"".""TeamMembers"" ADD COLUMN IF NOT EXISTS ""DataUscita""   DATE NULL;
                 ALTER TABLE ""{sch}"".""TeamMembers"" ADD COLUMN IF NOT EXISTS ""PercImpegno""  NUMERIC NOT NULL DEFAULT 100;
+                ALTER TABLE ""{sch}"".""TeamMembers"" ADD COLUMN IF NOT EXISTS ""Extra""        TEXT NULL;
             ");
             // Converti Adrc/Cor da TEXT a NUMERIC se necessario (tabella creata manualmente)
             db.Database.ExecuteSqlRaw($@"

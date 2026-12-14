@@ -1,6 +1,7 @@
-import { useEffect, useState, useCallback } from "react";
+import React, { useEffect, useState, useCallback } from "react";
 import { fmtItIT } from '../utils';
 import * as XLSX from "xlsx";
+import { readTeamTable, readWorkbook, TEAM_TABLE } from "../team/teamImport";
 import AbsencesPanel from "../team/AbsencesPanel";
 import TeamAccessSection from "../team/TeamAccessSection";
 import { getTeam, createTeamMember, updateTeamMember, deleteTeamMember, importTeam } from "../services/mevService";
@@ -31,7 +32,6 @@ const parseDate = (v) => {
   if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
   return null;
 };
-const normalize = (s) => String(s ?? "").trim().toLowerCase();
 const isAttiva = (r) => {
   if (!r.dataUscita) return true;
   const today = new Date(); today.setHours(0,0,0,0);
@@ -80,24 +80,6 @@ const ALL_FORM_COLS = [
   { key: "note",             label: "Note" },
 ];
 
-const EXCEL_COL_MAP = {
-  "risorse": "risorsa", "risorsa": "risorsa",
-  "ambito": "ambito",
-  "specialità": "specialita", "specialita": "specialita",
-  "poste application": "posteApplication", "poste app": "posteApplication",
-  "note": "note",
-  "risorse grade": "risorsaGrade", "risorse_grade": "risorsaGrade",
-  "grade": "grade",
-  "cdc": "cdc",
-  "practice": "practice",
-  "adrc": "adrc",
-  "cor": "cor",
-  "% impegno": "percImpegno", "%impegno": "percImpegno", "impegno": "percImpegno",
-  "corp id": "corpId", "corp_id": "corpId", "corpid": "corpId",
-  "e-mail address": "email", "email address": "email", "email": "email", "e-mail": "email",
-  "data ingresso": "dataIngresso", "data_ingresso": "dataIngresso", "ingresso": "dataIngresso",
-  "data uscita": "dataUscita", "data_uscita": "dataUscita", "uscita": "dataUscita",
-};
 
 // ── Sotto-componenti UI ────────────────────────────────────────────────────────
 const KpiCard = ({ label, value, sub, color, bg, icon }) => (
@@ -121,6 +103,20 @@ function Badge({ children, color = "#6b7280", bg = "#f3f4f6" }) {
     <span style={{ display: "inline-block", padding: "2px 8px", borderRadius: "10px", fontSize: "11px", fontWeight: 600, color, background: bg, whiteSpace: "nowrap" }}>
       {children}
     </span>
+  );
+}
+
+// ── Altri dati: le colonne del file Excel che l'app non ha come campi (Condivisione, Certificazioni, Serial Number, Sede, Telelavoro...), in sola lettura ──
+function ExtraData({ extra }) {
+  const entries = Object.entries(extra && typeof extra === "object" ? extra : {});
+  if (!entries.length) return null;
+  return (
+    <details style={{ marginTop: "18px", border: "1px solid #e5e7eb", borderRadius: "10px", padding: "10px 14px", background: "#fafafa" }}>
+      <summary style={{ cursor: "pointer", fontSize: "12px", fontWeight: 700, color: "#475569" }}>Altri dati dal file Excel ({entries.length})</summary>
+      <dl aria-label="Altri dati dal file Excel" style={{ margin: "10px 0 0", display: "grid", gridTemplateColumns: "minmax(120px, 220px) 1fr", gap: "4px 14px", fontSize: "12px" }}>
+        {entries.map(([key, value]) => (<React.Fragment key={key}><dt style={{ color: "#64748b", fontWeight: 600 }}>{key}</dt><dd style={{ margin: 0, color: "#0f172a", wordBreak: "break-word" }}>{String(value)}</dd></React.Fragment>))}
+      </dl>
+    </details>
   );
 }
 
@@ -202,6 +198,7 @@ function MemberModal({ initial, onClose, onSave, onDelete, canGrantAccess, onUna
         <div style={{ display: "flex", flexWrap: "wrap", gap: "12px" }}>
           {ALL_FORM_COLS.map(col => <Field key={col.key} col={col} />)}
         </div>
+        <ExtraData extra={form.extra} />
         {canGrantAccess && <TeamAccessSection member={initial ? { id: initial.id, email: initial.email } : null} onUnauthorized={onUnauthorized} />}
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", marginTop: "24px", paddingTop: "20px", borderTop: "1px solid #f1f5f9" }}>
           <div>
@@ -287,7 +284,9 @@ export default function TeamPage({ onUnauthorized, ambienteId, role, roles }) {
   const [confirmDelete, setConfirmDelete] = useState(null);
   const [importing, setImporting]     = useState(false);
   const [importResult, setImportResult] = useState(null);
-  const [showDestaffati, setShowDestaffati] = useState(false);
+  // Le risorse destaffate (con una «Data Uscita» già passata) si mostrano o si nascondono con il tasto nella barra; la scelta resta per la prossima volta
+  const [showDestaffati, setShowDestaffatiState] = useState(() => localStorage.getItem("team_showDestaffati") === "1");
+  const setShowDestaffati = (fn) => setShowDestaffatiState(prev => { const next = typeof fn === "function" ? fn(prev) : fn; localStorage.setItem("team_showDestaffati", next ? "1" : "0"); return next; });
   // «Risorse» (anagrafica con costi, grade, CDC, e-mail) e' solo di Admin e SuperAdmin; gli altri vedono soltanto «Ferie e permessi»
   const [tab, setTabState] = useState(() => isTeamAdmin ? "anagrafica" : "ferie");
   const activeTab = isTeamAdmin ? tab : "ferie";
@@ -334,38 +333,22 @@ export default function TeamPage({ onUnauthorized, ambienteId, role, roles }) {
     setConfirmDelete(null);
   };
 
+  // Import: si legge SOLO la tabella Excel «TEAM_LAVORO» e se ne importano tutte le colonne (le non note all'app restano in «Altri dati» della scheda).
   const handleImport = (e) => {
     const file = e.target.files?.[0]; if (!file) return;
     e.target.value = ""; setImporting(true); setImportResult(null);
     const reader = new FileReader();
     reader.onload = async (ev) => {
       try {
-        const wb = XLSX.read(ev.target.result, { type: "array", cellDates: false });
-        const sheetName = wb.SheetNames.find(n => n.trim().toUpperCase().startsWith("TEAM"));
-        if (!sheetName) { alert(`Foglio "TEAM*" non trovato.\n${wb.SheetNames.join(", ")}`); setImporting(false); return; }
-        const ws = wb.Sheets[sheetName];
-        let jsonRows = XLSX.utils.sheet_to_json(ws, { defval: "" });
-        const hasMappable = (rs) => rs.some(row => Object.keys(row).some(k => EXCEL_COL_MAP[normalize(k)]));
-        if (jsonRows.length === 0 || !hasMappable(jsonRows)) {
-          const raw = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" });
-          let hi = -1;
-          for (let i = 0; i < Math.min(10, raw.length); i++) { if (raw[i].some(c => EXCEL_COL_MAP[normalize(c)])) { hi = i; break; } }
-          if (hi >= 0) { const hdr = raw[hi]; jsonRows = raw.slice(hi+1).map(row => { const o = {}; hdr.forEach((h,i)=>{o[h]=row[i]??""}); return o; }); }
+        const result = readTeamTable(readWorkbook(ev.target.result), parseDate);
+        if (result.error) { alert(result.error); return; }
+        if (!result.rows.length) { alert(`La tabella «${TEAM_TABLE}» non ha nessuna riga con il nome della risorsa.`); return; }
+        if (result.badDates.length) {
+          const list = result.badDates.slice(0, 8).map(d => `• ${d.name}: «${d.header}» = «${d.text}»`).join("\n");
+          if (!window.confirm(`Alcune date non sono leggibili e resteranno vuote (se è una «Data Uscita», la risorsa risulterà attiva):\n${list}${result.badDates.length > 8 ? `\n…e altre ${result.badDates.length - 8}` : ""}\n\nImporto comunque?`)) return;
         }
-        const mapped = jsonRows.map(row => {
-          const out = { ...EMPTY_FORM };
-          for (const [ek, val] of Object.entries(row)) {
-            const f = EXCEL_COL_MAP[normalize(ek)]; if (!f) continue;
-            if (f === "adrc" || f === "cor") { const n = parseFloat(String(val).replace(",",".")); out[f] = isNaN(n) ? null : n; }
-            else if (f === "percImpegno") { const n = parseFloat(String(val)); out[f] = isNaN(n) ? 100 : n; }
-            else if (f === "dataIngresso" || f === "dataUscita") { out[f] = parseDate(val); }
-            else { out[f] = String(val ?? "").trim(); }
-          }
-          return out;
-        }).filter(r => r.risorsa?.trim());
-        if (!mapped.length) { alert("Nessuna riga valida."); setImporting(false); return; }
-        const result = await importTeam(mapped);
-        setImportResult(`Importati ${result.imported} membri`);
+        const saved = await importTeam(result.rows);
+        setImportResult(`Importati ${saved.imported} membri dalla tabella ${result.table.name} (${result.columns} colonne${result.skipped ? `, ${result.skipped} righe senza nome ignorate` : ""})`);
         await load();
       } catch (err) { alert(`Errore importazione: ${err.message}`); }
       finally { setImporting(false); }
@@ -433,6 +416,11 @@ export default function TeamPage({ onUnauthorized, ambienteId, role, roles }) {
             style={{ paddingLeft: "36px", paddingRight: "12px", paddingTop: "9px", paddingBottom: "9px", border: "1px solid #e2e8f0", borderRadius: "10px", fontSize: "13px", width: "280px", background: "#f8fafc", outline: "none" }} />
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+          <button type="button" onClick={() => setShowDestaffati(p => !p)} aria-pressed={showDestaffati}
+            title={showDestaffati ? "Nasconde la tabella delle risorse con una Data Uscita già passata" : "Mostra la tabella delle risorse con una Data Uscita già passata"}
+            style={{ padding: "9px 16px", display: "inline-flex", alignItems: "center", gap: "6px", cursor: "pointer", border: showDestaffati ? "1px solid #94a3b8" : "1px solid #e2e8f0", borderRadius: "10px", fontSize: "13px", fontWeight: 600, color: "#374151", background: showDestaffati ? "#e2e8f0" : "#f8fafc" }}>
+            {showDestaffati ? "🙈 Nascondi destaffati" : "👁 Mostra destaffati"} ({destaffati.length})
+          </button>
           {importResult && <span style={{ fontSize: "12px", color: "#16a34a", fontWeight: 700, background: "#dcfce7", padding: "4px 10px", borderRadius: "6px" }}>{importResult}</span>}
           <label style={{ padding: "9px 16px", display: "inline-flex", alignItems: "center", gap: "6px", cursor: "pointer", border: "1px solid #e2e8f0", borderRadius: "10px", fontSize: "13px", fontWeight: 600, color: "#374151", background: "#f8fafc" }}>
             {importing ? "⏳ Importazione…" : "📥 Importa Excel"}
@@ -457,21 +445,15 @@ export default function TeamPage({ onUnauthorized, ambienteId, role, roles }) {
         <TeamTable rows={attivi} onEdit={r => setModal({ mode: "edit", row: r })} dimmed={false} />
       </div>
 
-      {/* ── Tabella destaffati (collassabile) ── */}
-      {destaffati.length > 0 && (
-        <div style={{ background: "#fff", borderRadius: "16px", border: "1px solid #e2e8f0", overflow: "hidden", boxShadow: "0 2px 12px rgba(0,0,0,0.05)" }}>
-          <div style={{ padding: "16px 20px", borderBottom: showDestaffati ? "1px solid #f1f5f9" : "none", display: "flex", alignItems: "center", justifyContent: "space-between", cursor: "pointer" }}
-            onClick={() => setShowDestaffati(p => !p)}>
-            <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-              <span style={{ width: "10px", height: "10px", borderRadius: "50%", background: "#94a3b8", display: "inline-block" }} />
-              <span style={{ fontWeight: 700, fontSize: "15px", color: "#64748b" }}>Team Destaffato</span>
-              <Badge color="#64748b" bg="#f1f5f9">{destaffati.length}</Badge>
-            </div>
-            <span style={{ color: "#94a3b8", fontSize: "18px", transition: "transform 0.2s", display: "inline-block", transform: showDestaffati ? "rotate(180deg)" : "rotate(0deg)" }}>▼</span>
+      {/* ── Tabella destaffati (si mostra o si nasconde con il tasto nella barra) ── */}
+      {showDestaffati && (
+        <div role="region" aria-label="Team Destaffato" style={{ background: "#fff", borderRadius: "16px", border: "1px solid #e2e8f0", overflow: "hidden", boxShadow: "0 2px 12px rgba(0,0,0,0.05)" }}>
+          <div style={{ padding: "16px 20px", borderBottom: "1px solid #f1f5f9", display: "flex", alignItems: "center", gap: "10px" }}>
+            <span style={{ width: "10px", height: "10px", borderRadius: "50%", background: "#94a3b8", display: "inline-block" }} />
+            <span style={{ fontWeight: 700, fontSize: "15px", color: "#64748b" }}>Team Destaffato</span>
+            <Badge color="#64748b" bg="#f1f5f9">{destaffati.length}</Badge>
           </div>
-          {showDestaffati && (
-            <TeamTable rows={destaffati} onEdit={r => setModal({ mode: "edit", row: r })} dimmed={true} />
-          )}
+          <TeamTable rows={destaffati} onEdit={r => setModal({ mode: "edit", row: r })} dimmed={true} />
         </div>
       )}
 
