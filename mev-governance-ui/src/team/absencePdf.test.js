@@ -50,3 +50,14 @@ describe('la posizione del testo nel PDF (disegno senza sovrapposizioni)', () =>
     const title = at('Gennaio 2026'); const detail = at('\\267 20 giorni') ?? at('· 20 giorni') ?? at('20 giorni'); expect(title).not.toBeNull(); expect(detail).not.toBeNull(); expect(detail - title).toBeGreaterThan(20);
   });
 });
+
+describe('il PDF da condividere con il cliente non ha mai i costi', () => {
+  const withCosts = { ...data, costs: { rows: [{ memberId: 1, month: '2026-01', days: 7.5, cost: 987654.32 }] } };
+  test('il modello è identico con o senza i costi nella risposta, e non li nomina', () => {
+    expect(pdfModel(withCosts, { now: NOW })).toEqual(pdfModel(data, { now: NOW })); const text = JSON.stringify(pdfModel(withCosts, { now: NOW })); expect(text).not.toMatch(/987654|costs|cost"|COR/);
+  });
+  test('il PDF vero ha lo stesso numero di pagine e non contiene l\'importo', async () => {
+    const a = await buildAbsencesPdf(data, { now: NOW }); const b = await buildAbsencesPdf(withCosts, { now: NOW }); expect(b.doc.getNumberOfPages()).toBe(a.doc.getNumberOfPages());
+    const raw = Buffer.from(b.doc.output('arraybuffer')).toString('latin1'); expect(raw).not.toContain('987654'); expect(raw).not.toContain('987.654');
+  });
+});

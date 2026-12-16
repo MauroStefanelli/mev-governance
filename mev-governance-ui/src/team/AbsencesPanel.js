@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getAbsences, setAbsenceDay, setAbsenceRange, addTeamHoliday, deleteTeamHoliday, downloadAbsencesExcel } from '../services/mevService';
-import { PRESETS, MAX_MONTHS, MONTHS_IT, summarize, canEditRow, hasEditableRows, MY_LINK_NOTE, mineMemberId, groupRows, addMonths, monthsBetween, normalizePeriod, periodDates, currentMonth, days, kindOf, textColorFor, todayIn, isoDay } from './absenceModel';
+import { hasCosts, costOf, costTotals, PRESETS, MAX_MONTHS, MONTHS_IT, summarize, canEditRow, hasEditableRows, MY_LINK_NOTE, mineMemberId, groupRows, addMonths, monthsBetween, normalizePeriod, periodDates, currentMonth, days, kindOf, textColorFor, todayIn, isoDay } from './absenceModel';
 import AbsenceImportDialog from './AbsenceImportDialog';
+import { euro } from '../utils';
 import './absences.css';
 
 const ERASER = '__eraser__';
@@ -80,8 +81,18 @@ function PeriodSummary({ months }) {
   </section>;
 }
 
+// La cella del costo del mese: giornate lavorate x COR. Vuota se il file «Costo Team» non ha giornate per quella risorsa e mese; «n.d.» se manca il COR.
+function CostCell({ value }) {
+  if (!value) return <td className="abs-t abs-cost" />;
+  if (value.cost == null) return <td className="abs-t abs-cost" title={`${days(value.days)} giornate, ma la risorsa non ha il COR: costo non calcolato`}>n.d.</td>;
+  return <td className="abs-t abs-cost is-strong" title={`${days(value.days)} giornate lavorate × COR`}>{euro.format(value.cost)}</td>;
+}
+
 function MonthGrid({ month, data, onCell, pending }) {
   const today = todayIn(month);
+  const showCost = hasCosts(data);          // la colonna del costo la vede solo chi riceve i costi dal server (Admin e SuperAdmin)
+  const extra = showCost ? 1 : 0;
+  const totals = showCost ? costTotals(data, month, month.rows) : null;
   const myId = mineMemberId(data);
   const { mine, groups } = useMemo(() => groupRows(month.rows, myId), [month, myId]);
   // Una riga del calendario. La mia riga (se posso modificare solo quella) e' evidenziata; per il resto e' uguale alle altre.
@@ -95,7 +106,7 @@ function MonthGrid({ month, data, onCell, pending }) {
               if (!canEditRow(data, row.memberId) || off) return <td key={d.day} className={classes} style={style} title={label}>{kind ? kind.code : d.holiday ? 'F' : ''}{kind || d.holiday ? <span className="abs-sr">{label}</span> : null}</td>;
               return <td key={d.day} className={classes} style={style}><button type="button" aria-label={label} title={label} disabled={!!pending} onClick={() => onCell(row, month, d.day, code)}>{kind ? kind.code : ''}</button></td>;
             })}
-            <td className="abs-t">{days(row.totals.ferie)}</td><td className="abs-t">{days(row.totals.recuperi)}</td><td className="abs-t">{days(row.totals.patrono)}</td><td className="abs-t is-strong">{days(row.totals.assenze)}</td><td className="abs-t is-strong">{days(row.totals.available, { dash: false })}</td>
+            <td className="abs-t">{days(row.totals.ferie)}</td><td className="abs-t">{days(row.totals.recuperi)}</td><td className="abs-t">{days(row.totals.patrono)}</td><td className="abs-t is-strong">{days(row.totals.assenze)}</td><td className="abs-t is-strong">{days(row.totals.available, { dash: false })}</td>{showCost && <CostCell value={costOf(data, row.memberId, month)} />}
           </tr>;
   return <section className="abs-month" id={monthId(month)} tabIndex={-1} aria-label={month.label}>
     <h3>{month.label} <span className="abs-muted">· {month.workingDays} giorni lavorativi</span></h3>
@@ -103,20 +114,21 @@ function MonthGrid({ month, data, onCell, pending }) {
       <thead>
         <tr><th rowSpan={2} className="abs-name">Risorsa</th>
           {month.days.map(d => <th key={d.day} scope="col" className={`abs-d${d.holiday ? ' is-holiday' : d.weekend ? ' is-weekend' : ''}${today === d.day ? ' is-today' : ''}`} title={d.holiday || undefined}>{d.day}</th>)}
-          <th rowSpan={2} className="abs-tot" title="Giorni di ferie e permessi (mezze giornate = 0,5)">Ferie e perm.</th><th rowSpan={2} className="abs-tot" title="Recupero PIP e recupero ferie">Recuperi</th><th rowSpan={2} className="abs-tot" title="Santo Patrono">Patrono</th><th rowSpan={2} className="abs-tot is-strong" title="Ferie, recuperi e patrono insieme">Totale</th><th rowSpan={2} className="abs-tot is-strong" title="Giorni lavorativi meno le assenze">Disponibili</th></tr>
+          <th rowSpan={2} className="abs-tot" title="Giorni di ferie e permessi (mezze giornate = 0,5)">Ferie e perm.</th><th rowSpan={2} className="abs-tot" title="Recupero PIP e recupero ferie">Recuperi</th><th rowSpan={2} className="abs-tot" title="Santo Patrono">Patrono</th><th rowSpan={2} className="abs-tot is-strong" title="Ferie, recuperi e patrono insieme">Totale</th><th rowSpan={2} className="abs-tot is-strong" title="Giorni lavorativi meno le assenze">Disponibili</th>{showCost && <th rowSpan={2} className="abs-tot abs-cost" title="Costo del mese: giornate lavorate × COR della risorsa (dal foglio «Costo Team»). Lo vedono solo Admin e SuperAdmin.">Costo (gg × COR)</th>}</tr>
         <tr>{month.days.map(d => <th key={d.day} scope="col" className={`abs-w${d.holiday ? ' is-holiday' : d.weekend ? ' is-weekend' : ''}`} aria-hidden="true">{d.weekday}</th>)}</tr>
       </thead>
       <tbody>
-        {month.rows.length === 0 && <tr><td className="abs-empty" colSpan={month.days.length + 6}>Nessuna risorsa attiva in questo mese.</td></tr>}
+        {month.rows.length === 0 && <tr><td className="abs-empty" colSpan={month.days.length + 6 + extra}>Nessuna risorsa attiva in questo mese.</td></tr>}
         {mine && <React.Fragment key="mine">
-          <tr className="abs-group abs-group-mine"><th colSpan={month.days.length + 6} scope="colgroup">La mia riga</th></tr>
+          <tr className="abs-group abs-group-mine"><th colSpan={month.days.length + 6 + extra} scope="colgroup">La mia riga</th></tr>
           {renderRow(mine, true)}
         </React.Fragment>}
         {groups.map(group => <React.Fragment key={group.label}>
-          <tr className="abs-group"><th colSpan={month.days.length + 6} scope="colgroup">{group.label}</th></tr>
+          <tr className="abs-group"><th colSpan={month.days.length + 6 + extra} scope="colgroup">{group.label}</th></tr>
           {group.rows.map(row => renderRow(row, false))}
         </React.Fragment>)}
       </tbody>
+      {showCost && month.rows.length > 0 && <tfoot><tr className="abs-cost-total"><th scope="row" className="abs-name" colSpan={month.days.length + 6}>Totale del mese: {days(totals.days)} giornate lavorate{totals.withoutCor ? ` (${totals.withoutCor} senza COR)` : ''}</th><td className="abs-t abs-cost is-strong" aria-label={`Costo totale ${month.label}`}>{euro.format(totals.cost)}</td></tr></tfoot>}
     </table></div>
   </section>;
 }

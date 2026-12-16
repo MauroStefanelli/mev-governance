@@ -436,6 +436,8 @@ using (var scope = app.Services.CreateScope())
                 );
                 CREATE UNIQUE INDEX IF NOT EXISTS ""ux_team_effort_month""
                     ON ""{sch}"".""TeamEfforts"" (""AmbienteId"", ""TeamMemberId"", ""Month"");
+                ALTER TABLE ""{sch}"".""TeamEfforts"" ADD COLUMN IF NOT EXISTS ""AppliedDays"" NUMERIC NULL;
+                ALTER TABLE ""{sch}"".""TeamAbsences"" ADD COLUMN IF NOT EXISTS ""Source"" TEXT NULL;
             ");
             // Aggiunge le nuove colonne TeamMembers per tabelle già esistenti
             db.Database.ExecuteSqlRaw($@"

@@ -11,7 +11,7 @@ import { downloadAbsencesPdf } from './absencePdf';
 const kinds = [{ code: 'X', label: 'Giorno intero', weight: 1, group: 'ferie', color: '92D050' }, { code: 'M', label: 'Mattina', weight: 0.5, group: 'ferie', color: 'FFE699' }, { code: 'P', label: 'Pomeriggio', weight: 0.5, group: 'ferie', color: '9DC3E6' }, { code: 'RP', label: 'Recupero PIP', weight: 1, group: 'recupero', color: 'C9A0DC' }, { code: 'RF', label: 'Recupero ferie', weight: 1, group: 'recupero', color: 'F4B183' }, { code: 'SP', label: 'Santo Patrono', weight: 1, group: 'patrono', color: 'FF99CC' }];
 const L = ['D', 'L', 'M', 'M', 'G', 'V', 'S'];
 const members = [{ id: 1, risorsa: 'Anna Rossi' }, { id: 2, risorsa: 'Luca Verdi' }];
-let cells; let canEdit; let custom; let me;
+let cells; let canEdit; let custom; let me; let costs;
 const monthFor = (year, month) => {
   const count = new Date(year, month, 0).getDate();
   const days = Array.from({ length: count }, (_, i) => { const date = new Date(year, month - 1, i + 1); const iso = `${year}-${String(month).padStart(2, '0')}-${String(i + 1).padStart(2, '0')}`; return { day: i + 1, weekday: L[date.getDay()], weekend: [0, 6].includes(date.getDay()), holiday: custom.find(h => h.day === iso)?.name || (month === 1 && i === 0 ? 'Capodanno' : null) }; });
@@ -19,12 +19,12 @@ const monthFor = (year, month) => {
   return { year, month, label: `${['Gennaio', 'Febbraio', 'Marzo', 'Aprile', 'Maggio', 'Giugno', 'Luglio', 'Agosto', 'Settembre', 'Ottobre', 'Novembre', 'Dicembre'][month - 1]} ${year}`, workingDays: 20, days, rows: [row(1, 'Anna Rossi', 'Collaudo'), row(2, 'Luca Verdi', null)] };
 };
 beforeEach(() => {
-  cells = {}; canEdit = true; custom = []; me = { memberId: null, name: null, status: 'no-match' };
+  cells = {}; canEdit = true; custom = []; me = { memberId: null, name: null, status: 'no-match' }; costs = undefined;
   Object.values(service).forEach(fn => fn.mockReset?.()); downloadAbsencesPdf.mockClear();
   service.getAbsences.mockImplementation(async (from, to) => {
     const [fy, fm] = from.split('-').map(Number); const [ty, tm] = to.split('-').map(Number); const months = [];
     for (let i = fy * 12 + fm - 1; i <= ty * 12 + tm - 1; i++) months.push(monthFor(Math.floor(i / 12), (i % 12) + 1));
-    return { from, to, contract: '4490015980', kinds, months, customHolidays: custom.map((h, i) => ({ id: i + 1, ...h })), canEdit, me };
+    return { from, to, contract: '4490015980', kinds, months, customHolidays: custom.map((h, i) => ({ id: i + 1, ...h })), canEdit, me, ...(costs !== undefined ? { costs } : {}) };
   });
   service.setAbsenceDay.mockImplementation(async (memberId, day, kind) => { const d = Number(day.slice(8)); cells[memberId] = { ...(cells[memberId] || {}) }; if (kind) cells[memberId][d] = kind; else delete cells[memberId][d]; return { saved: true }; });
   service.setAbsenceRange.mockResolvedValue({ set: 5, removed: 0, skippedNonWorking: 2, keptExisting: 1 });
@@ -262,5 +262,37 @@ describe('la mia riga è la prima e si vede', () => {
   test('il riepilogo del periodo non cambia (resta ordinato per ambito)', async () => {
     canEdit = false; me = { memberId: 2, name: 'Luca Verdi', status: 'ok' }; mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Trimestre' })); const summary = await screen.findByRole('region', { name: 'Riepilogo del periodo' });
     expect(within(summary).getAllByRole('rowheader').map(h => h.textContent)).toEqual(['Anna Rossi', 'Luca Verdi']);
+  });
+});
+
+describe('colonna «Costo (gg × COR)» in fondo alla riga, solo per Admin e SuperAdmin', () => {
+  const openMonth = async (period = { year: 2026, month: 3 }) => { render(<AbsencesPanel ambienteId={1} members={members} onUnauthorized={() => {}} />); await screen.findByRole('region', { name: /Marzo 2026|Gennaio 2026|Aprile 2026/ }).catch(() => null); await waitFor(() => expect(service.getAbsences).toHaveBeenCalled()); return period; };
+  const month = () => monthSections()[0];
+  test('con i costi nella risposta (Admin/SuperAdmin): intestazione, valore per riga in euro, e totale del mese in fondo', async () => {
+    const now = new Date(); const key = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    costs = { rows: [{ memberId: 1, month: key, days: 7.5, cost: 4500 }, { memberId: 2, month: key, days: 4, cost: null }] }; await openMonth(); await waitFor(() => expect(monthSections().length).toBeGreaterThan(0));
+    const section = month(); const head = within(section).getByRole('columnheader', { name: 'Costo (gg × COR)' }); expect(head).toBeInTheDocument();
+    const rows = [...section.querySelectorAll('tbody tr')].filter(r => r.querySelector('td.abs-cost')); expect(rows[0].querySelector('td.abs-cost').textContent.replace(/\s/g, ' ')).toMatch(/4\.500,00/); expect(rows[0].querySelector('td.abs-cost').getAttribute('title')).toBe('7,5 giornate lavorate × COR');
+    expect(rows[1].querySelector('td.abs-cost').textContent).toBe('n.d.'); expect(rows[1].querySelector('td.abs-cost').getAttribute('title')).toMatch(/non ha il COR/);
+    const foot = section.querySelector('tfoot'); expect(foot.textContent).toContain('Totale del mese: 11,5 giornate lavorate (1 senza COR)'); expect(foot.querySelector('td').textContent.replace(/\s/g, ' ')).toMatch(/4\.500,00/);
+  });
+  test('la colonna è l\'ultima di ogni riga (dopo Disponibili) e i titoli di gruppo la coprono', async () => {
+    const now = new Date(); const key = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`; costs = { rows: [{ memberId: 1, month: key, days: 2, cost: 100 }] }; await openMonth(); await waitFor(() => expect(monthSections().length).toBeGreaterThan(0));
+    const section = month(); const headers = [...section.querySelectorAll('thead tr')[0].querySelectorAll('th')].map(h => h.textContent); expect(headers.at(-1)).toBe('Costo (gg × COR)'); expect(headers.at(-2)).toBe('Disponibili');
+    const cellsInRow = [...section.querySelectorAll('tbody tr')].find(r => r.querySelector('td.abs-cost')).querySelectorAll('th,td').length;
+    const group = section.querySelector('tr.abs-group th'); expect(Number(group.getAttribute('colspan'))).toBe(cellsInRow);          // il titolo di gruppo copre TUTTE le colonne, compresa quella del costo
+    const total = section.querySelector('tfoot tr'); expect([...total.children].reduce((n, c) => n + (Number(c.getAttribute('colspan')) || 1), 0)).toBe(cellsInRow);
+  });
+  test('chi non riceve i costi (Editor, Client...) non ha la colonna, né il totale, né il COR', async () => {
+    costs = null; await openMonth(); await waitFor(() => expect(monthSections().length).toBeGreaterThan(0)); const section = month(); expect(within(section).queryByRole('columnheader', { name: /Costo/ })).toBeNull(); expect(section.querySelector('td.abs-cost')).toBeNull(); expect(section.querySelector('tfoot')).toBeNull(); expect(section.textContent).not.toMatch(/COR|€/);
+  });
+  test('senza il campo «costs» nella risposta (server vecchio) la pagina funziona come prima', async () => {
+    await openMonth(); await waitFor(() => expect(monthSections().length).toBeGreaterThan(0)); expect(month().querySelector('.abs-cost')).toBeNull();
+  });
+  test('un Admin senza nessun costo nel mese vede la colonna vuota e il totale a zero, senza errori', async () => {
+    costs = { rows: [] }; await openMonth(); await waitFor(() => expect(monthSections().length).toBeGreaterThan(0)); const section = month(); expect(within(section).getByRole('columnheader', { name: 'Costo (gg × COR)' })).toBeInTheDocument(); expect(section.querySelector('tfoot').textContent).toContain('Totale del mese: – giornate lavorate'); expect(section.querySelector('tfoot td').textContent.replace(/\s/g, ' ')).toMatch(/0,00/);
+  });
+  test('i costi di altri mesi non entrano nel totale di questo', async () => {
+    const now = new Date(); const key = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`; costs = { rows: [{ memberId: 1, month: key, days: 1, cost: 100 }, { memberId: 1, month: '1999-01', days: 9, cost: 99999 }] }; await openMonth(); await waitFor(() => expect(monthSections().length).toBeGreaterThan(0)); expect(month().querySelector('tfoot').textContent.replace(/\s/g, ' ')).toMatch(/100,00/); expect(month().textContent).not.toContain('99.999');
   });
 });

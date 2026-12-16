@@ -126,6 +126,7 @@ public class TeamController : BaseController
     // Foglio «Costo Team»: risorse (ambito, grade, COR, e-mail) e giornate impegnate per mese. NON toglie nessuno: chi c'e' si aggiorna, chi manca si aggiunge.
     // Le giornate del file sostituiscono quelle gia' salvate degli stessi mesi per le risorse del file; i mesi che il file non ha restano come sono.
     public record CostImportRequest(List<CostRow>? Rows);
+    class CalendarCounters { public int Added, Removed, Months; }
 
     [HttpPost("import-cost")]
     [Authorize(Policy = "AdminOrSuper")]
@@ -136,20 +137,41 @@ public class TeamController : BaseController
         if (rows.Count == 0) return BadRequest(new { message = "Il file non contiene nessuna risorsa." });
         var existing = _db.TeamMembers.Where(t => t.AmbienteId == ambienteId).ToList();
         var plan = Services.TeamCostImport.Plan(rows, existing, ambienteId);
+        var calendar = new CalendarCounters();
         using var tx = _db.Database.BeginTransaction();
         foreach (var (member, _, isNew, _) in plan.Members.Where(m => m.IsNew).DistinctBy(m => m.Member)) if (member.Id == 0) _db.TeamMembers.Add(member);
         _db.SaveChanges();   // gli Id delle risorse nuove servono alle giornate
         var members = plan.Efforts.Select(e => e.Member.Id).Distinct().ToList();
         var saved = _db.TeamEfforts.Where(e => e.AmbienteId == ambienteId && members.Contains(e.TeamMemberId)).ToList();
+        var months = plan.Efforts.Select(e => e.Month).Distinct().ToList();
+        // I giorni gia' occupati (ferie e permessi veri, e le X di una volta) per mese e risorsa: si leggono una volta sola
+        var from = months.Count == 0 ? default : months.Min(); var to = months.Count == 0 ? default : months.Max().AddMonths(1).AddDays(-1);
+        var absences = months.Count == 0 ? new List<TeamAbsence>() : _db.TeamAbsences.Where(a => a.AmbienteId == ambienteId && members.Contains(a.TeamMemberId) && a.Day >= from && a.Day <= to).ToList();
+        var custom = months.Count == 0 ? new List<TeamHoliday>() : _db.TeamHolidays.Where(h => h.AmbienteId == ambienteId && h.Day >= from && h.Day <= to).ToList();
+        var holidays = months.Count == 0 ? new SortedDictionary<DateOnly, string>() : AbsenceCalendar.Holidays(from, to, custom);
         foreach (var (member, month, days) in plan.Efforts)
         {
             var current = saved.FirstOrDefault(e => e.TeamMemberId == member.Id && e.Month == month);
-            if (days == 0) { if (current != null) { _db.TeamEfforts.Remove(current); plan.EffortsRemoved++; } continue; }
-            if (current == null) { _db.TeamEfforts.Add(new TeamEffort { AmbienteId = ambienteId, TeamMemberId = member.Id, Month = month, Days = days }); plan.EffortsAdded++; }
+            if (days == 0) { if (current != null) { _db.TeamEfforts.Remove(current); plan.EffortsRemoved++; } }
+            else if (current == null) { current = new TeamEffort { AmbienteId = ambienteId, TeamMemberId = member.Id, Month = month, Days = days }; _db.TeamEfforts.Add(current); saved.Add(current); plan.EffortsAdded++; }
             else if (current.Days != days) { current.Days = days; plan.EffortsUpdated++; }
+            // Il calendario «Ferie e Permessi»: si rifa SOLO se le giornate di questo mese sono nuove o cambiate rispetto all'ultima volta.
+            // Cosi' rifare lo stesso import non sposta i giorni, e chi ha tolto o spostato una X a mano non se la ritrova.
+            if (current != null && days > 0 && current.AppliedDays == days) continue;
+            if (current == null && days == 0) continue;
+            var monthEnd = month.AddMonths(1).AddDays(-1);
+            var mine = absences.Where(a => a.TeamMemberId == member.Id && a.Day >= month && a.Day <= monthEnd).ToList();
+            foreach (var old in mine.Where(a => a.Source == "import").ToList()) { _db.TeamAbsences.Remove(old); absences.Remove(old); calendar.Removed++; }
+            if (days == 0) { if (current != null) current.AppliedDays = null; continue; }
+            var busy = mine.Where(a => a.Source != "import").Select(a => a.Day).ToHashSet();
+            var placed = EffortPlanner.Plan(days, month, holidays, busy, EffortPlanner.Seed(member.Id, month));
+            foreach (var d in placed.Days) { var row = new TeamAbsence { AmbienteId = ambienteId, TeamMemberId = member.Id, Day = d.Day, Kind = d.Kind, Source = "import", UpdatedBy = User.Identity?.Name, UpdatedAt = DateTime.UtcNow }; _db.TeamAbsences.Add(row); absences.Add(row); }
+            calendar.Added += placed.Days.Count; calendar.Months++;
+            if (current != null) current.AppliedDays = days;          // le giornate DEL FILE gia' applicate (anche se il calendario ne mostra un po' meno: mezzi giorni, giorni liberi): cosi' si confrontano sempre le stesse cose
+            if (placed.Missing > 0) plan.Warnings.Add($"{member.Risorsa} {month:yyyy-MM}: nel file ci sono {days:0.##} giornate ma i giorni lavorativi liberi sono solo {placed.FreeDays}: inserite {placed.Placed:0.##} nel calendario, {placed.Missing:0.##} no (gli altri giorni hanno già ferie o permessi, o non ce ne sono abbastanza).");
         }
         _db.SaveChanges(); tx.Commit();
-        return Ok(new { created = plan.Created, updated = plan.Updated, effortsAdded = plan.EffortsAdded, effortsUpdated = plan.EffortsUpdated, effortsRemoved = plan.EffortsRemoved, warnings = plan.Warnings });
+        return Ok(new { created = plan.Created, updated = plan.Updated, effortsAdded = plan.EffortsAdded, effortsUpdated = plan.EffortsUpdated, effortsRemoved = plan.EffortsRemoved, calendarDaysAdded = calendar.Added, calendarDaysRemoved = calendar.Removed, calendarMonths = calendar.Months, warnings = plan.Warnings });
     }
 
     // ── GET /api/team/efforts?from=2026-01&to=2026-12 ─────────────────────────

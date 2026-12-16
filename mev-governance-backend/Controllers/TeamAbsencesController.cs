@@ -55,6 +55,8 @@ public class TeamAbsencesController : BaseController
         var first = new DateOnly(start.Year, start.Month, 1); var last = new DateOnly(end.Year, end.Month, DateTime.DaysInMonth(end.Year, end.Month));
         var absences = _db.TeamAbsences.Where(a => a.AmbienteId == environment && a.Day >= first && a.Day <= last).ToList();
         var holidays = _db.TeamHolidays.Where(h => h.AmbienteId == environment && h.Day >= first && h.Day <= last).OrderBy(h => h.Day).ToList();
+        // Costo del mese (giornate lavorate x COR): e' un dato riservato. Solo Admin e SuperAdmin lo ricevono; per gli altri la risposta non contiene ne' i costi ne' il COR.
+        var costs = IsAdmin ? MonthCosts(environment, members, first, last) : null;
         return new
         {
             from = first.ToString("yyyy-MM-dd"), to = last.ToString("yyyy-MM-dd"),
@@ -62,9 +64,19 @@ public class TeamAbsencesController : BaseController
             kinds = AbsenceCalendar.Kinds.Select(k => new { code = k.Code, label = k.Label, weight = k.Weight, group = k.Group, color = k.Color }),
             months = AbsenceReport.Build(first, last, members, absences, holidays),
             customHolidays = holidays.Select(h => new { id = h.Id, day = h.Day.ToString("yyyy-MM-dd"), name = h.Name }),
+            costs,
             canEdit = IsAdmin,
             me = MyLink(environment) is var link ? new { memberId = link.MemberId, name = link.MemberName, status = link.Status } : null,
         };
+    }
+
+    /// <summary>Per ogni mese del periodo e ogni risorsa: giornate lavorate (dal foglio «Costo Team») e costo = giornate x COR. Senza COR il costo non c'e' (non si inventa zero).</summary>
+    object MonthCosts(int environment, IReadOnlyList<TeamMember> members, DateOnly first, DateOnly last)
+    {
+        var efforts = _db.TeamEfforts.Where(e => e.AmbienteId == environment && e.Month >= first && e.Month <= last).ToList();
+        var cor = members.ToDictionary(m => m.Id, m => m.Cor);
+        var rows = efforts.Select(e => new { memberId = e.TeamMemberId, month = e.Month.ToString("yyyy-MM"), days = e.Days, cost = cor.TryGetValue(e.TeamMemberId, out var c) && c is > 0 ? Math.Round(e.Days * c.Value, 2) : (decimal?)null });
+        return new { rows };
     }
 
     // ── GET api/team/absences/export?from=…&to=… : l'Excel da condividere con il cliente (lo vedono tutti quelli che vedono la pagina) ──
@@ -144,7 +156,7 @@ public class TeamAbsencesController : BaseController
             foreach (var (day, code) in person.Entries)
             {
                 if (!AbsenceCalendar.IsWorkingDay(day, holidays)) { skippedNonWorking++; continue; }
-                if (existing.TryGetValue(day, out var current)) { if (current.Kind != code) { current.Kind = code; current.UpdatedBy = Who; current.UpdatedAt = DateTime.UtcNow; replaced++; } }
+                if (existing.TryGetValue(day, out var current)) { if (current.Kind != code) { current.Kind = code; current.UpdatedBy = Who; current.UpdatedAt = DateTime.UtcNow; current.Source = null; replaced++; } }
                 else { _db.TeamAbsences.Add(new TeamAbsence { AmbienteId = environment, TeamMemberId = memberId, Day = day, Kind = code, UpdatedBy = Who, UpdatedAt = DateTime.UtcNow }); written++; }
             }
         }
@@ -210,7 +222,7 @@ public class TeamAbsencesController : BaseController
         var code = AbsenceCalendar.Find(kind)?.Code;
         if (code == null) { if (current != null) _db.TeamAbsences.Remove(current); return; }
         if (current == null) _db.TeamAbsences.Add(new TeamAbsence { AmbienteId = environment, TeamMemberId = memberId, Day = day, Kind = code, UpdatedBy = Who, UpdatedAt = DateTime.UtcNow });
-        else { current.Kind = code; current.UpdatedBy = Who; current.UpdatedAt = DateTime.UtcNow; }
+        else { current.Kind = code; current.UpdatedBy = Who; current.UpdatedAt = DateTime.UtcNow; current.Source = null; }      // toccato da una persona: non e' piu' «dell'import», non si rigenera
     }
 
     // ── festivi aggiunti dal team (quelli nazionali sono calcolati) ──

@@ -43,6 +43,7 @@ await TeamAccessRegression.Run(db, Check);
 await UserGenderRegression.Run(db, config, Check);
 await TeamImportExtraRegression.Run(db, Check);
 await TeamCostImportRegression.Run(db, Check);
+await EffortCalendarRegression.Run(db, Check);
 StartupSqlRegression.Run(Check);
 if (args.Contains("--workspace-only")) { Console.WriteLine($"Workspace checks passed: {checks}"); return; }
 var user = new AppUser { Username = "operator", Role = "Admin" };

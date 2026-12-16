@@ -1,4 +1,4 @@
-import { canEditRow, hasEditableRows, MY_LINK_NOTE, groupRows, mineMemberId, PRESETS, addMonths, monthsBetween, normalizePeriod, periodDates, days, kindOf, textColorFor, summarize, fileStem, todayIn, MAX_MONTHS, isoDay } from './absenceModel';
+import { hasCosts, costOf, costTotals, monthKey, canEditRow, hasEditableRows, MY_LINK_NOTE, groupRows, mineMemberId, PRESETS, addMonths, monthsBetween, normalizePeriod, periodDates, days, kindOf, textColorFor, summarize, fileStem, todayIn, MAX_MONTHS, isoDay } from './absenceModel';
 
 const NOW = new Date(2026, 10, 18);                                  // 18 novembre 2026
 describe('periodo', () => {
@@ -66,4 +66,18 @@ describe('la mia riga per prima', () => {
     expect(mineMemberId({ canEdit: true, me: { status: 'ok', memberId: 4 } })).toBeNull();                       // un amministratore non ha «la sua riga» in cima: ordine invariato
     ['no-match', 'ambiguous', 'no-account-email', 'no-user'].forEach(status => expect(mineMemberId({ canEdit: false, me: { status, memberId: null } })).toBeNull()); expect(mineMemberId({ canEdit: false, me: { status: 'ok', memberId: null } })).toBeNull(); expect(mineMemberId(null)).toBeNull(); expect(mineMemberId({})).toBeNull();
   });
+});
+
+describe('costo del mese (giornate x COR)', () => {
+  const march = { year: 2026, month: 3 }; const rows = [{ memberId: 1 }, { memberId: 2 }, { memberId: 3 }];
+  const data = { costs: { rows: [{ memberId: 1, month: '2026-03', days: 7.5, cost: 4500 }, { memberId: 2, month: '2026-03', days: 4, cost: null }, { memberId: 1, month: '2026-04', days: 9, cost: 5400 }] } };
+  test('la chiave del mese ha sempre due cifre', () => { expect(monthKey({ year: 2026, month: 3 })).toBe('2026-03'); expect(monthKey({ year: 2026, month: 12 })).toBe('2026-12'); });
+  test('i costi ci sono solo se la risposta li porta (Admin e SuperAdmin)', () => { expect(hasCosts(data)).toBe(true); expect(hasCosts({ costs: { rows: [] } })).toBe(true); expect(hasCosts({ costs: null })).toBe(false); expect(hasCosts({})).toBe(false); expect(hasCosts(null)).toBe(false); expect(hasCosts({ costs: { rows: 'x' } })).toBe(false); });
+  test('il costo di una risorsa in un mese: giornate e costo; senza COR il costo è vuoto; senza dati niente', () => {
+    expect(costOf(data, 1, march)).toEqual({ days: 7.5, cost: 4500 }); expect(costOf(data, 2, march)).toEqual({ days: 4, cost: null }); expect(costOf(data, 3, march)).toBeNull(); expect(costOf(data, 1, { year: 2026, month: 4 })).toEqual({ days: 9, cost: 5400 }); expect(costOf({}, 1, march)).toBeNull();
+  });
+  test('il totale del mese somma giornate e costi delle righe mostrate, conta chi non ha il COR, ignora gli altri mesi', () => {
+    expect(costTotals(data, march, rows)).toEqual({ days: 11.5, cost: 4500, withoutCor: 1 }); expect(costTotals(data, march, [rows[0]])).toEqual({ days: 7.5, cost: 4500, withoutCor: 0 }); expect(costTotals(data, march, [])).toEqual({ days: 0, cost: 0, withoutCor: 0 }); expect(costTotals({}, march, rows)).toEqual({ days: 0, cost: 0, withoutCor: 0 });
+  });
+  test('arrotonda ai centesimi (niente 0,1+0,2)', () => { const d = { costs: { rows: [{ memberId: 1, month: '2026-03', days: 1, cost: 0.1 }, { memberId: 2, month: '2026-03', days: 1, cost: 0.2 }] } }; expect(costTotals(d, march, rows).cost).toBe(0.3); });
 });

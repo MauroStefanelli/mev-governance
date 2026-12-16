@@ -74,3 +74,19 @@ export function summarize(months) {
   }));
   return [...people.values()].sort((a, b) => (a.ambito ? 0 : 1) - (b.ambito ? 0 : 1) || String(a.ambito || '').localeCompare(String(b.ambito || ''), 'it') || a.name.localeCompare(b.name, 'it'));
 }
+
+// ---- costo del mese: giornate lavorate x COR (solo Admin e SuperAdmin: la risposta del server ha «costs» solo per loro) ----
+// Un mese del calendario ha la chiave «aaaa-mm». Restituisce { days, cost } per la risorsa, oppure null se non ci sono dati.
+export const monthKey = month => `${month.year}-${String(month.month).padStart(2, '0')}`;
+export const hasCosts = data => !!data && !!data.costs && Array.isArray(data.costs.rows);
+export function costOf(data, memberId, month) {
+  if (!hasCosts(data)) return null;
+  const hit = data.costs.rows.find(r => r.memberId === memberId && r.month === monthKey(month));
+  return hit ? { days: Number(hit.days) || 0, cost: hit.cost == null ? null : Number(hit.cost) } : null;
+}
+// Il totale del mese (somma dei costi delle righe mostrate) e delle giornate; i mesi senza COR contano nelle giornate ma non nel costo
+export function costTotals(data, month, rows) {
+  let days = 0, cost = 0, withoutCor = 0;
+  (rows || []).forEach(row => { const c = costOf(data, row.memberId, month); if (!c) return; days += c.days; if (c.cost == null) withoutCor += 1; else cost += c.cost; });
+  return { days: Math.round(days * 100) / 100, cost: Math.round(cost * 100) / 100, withoutCor };
+}

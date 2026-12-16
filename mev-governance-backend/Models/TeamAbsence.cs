@@ -11,6 +11,8 @@ public class TeamAbsence
     public string Kind { get; set; } = "X";
     public string? UpdatedBy { get; set; }
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+    /// <summary>Chi l'ha creato: «import» = generato dall'import «Costo Team» (si puo' rigenerare); vuoto = inserito da una persona (non si tocca mai).</summary>
+    public string? Source { get; set; }
 }
 
 /// <summary>Un giorno festivo AGGIUNTO a quelli nazionali (es. il patrono della sede). Quelli nazionali sono calcolati, non salvati.</summary>
