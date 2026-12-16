@@ -90,3 +90,26 @@ export function costTotals(data, month, rows) {
   (rows || []).forEach(row => { const c = costOf(data, row.memberId, month); if (!c) return; days += c.days; if (c.cost == null) withoutCor += 1; else cost += c.cost; });
   return { days: Math.round(days * 100) / 100, cost: Math.round(cost * 100) / 100, withoutCor };
 }
+
+// ---- ambiti: scegliere quali risorse vedere ----
+export const NO_AREA = 'Senza ambito';
+const areaOf = row => (row && row.ambito ? String(row.ambito).trim() : '') || NO_AREA;
+// Gli ambiti che esistono nel periodo (da tutte le righe di tutti i mesi), in ordine; «Senza ambito» sempre in fondo.
+export function areasOf(months) {
+  const set = new Set(); (months || []).forEach(m => (m.rows || []).forEach(r => set.add(areaOf(r))));
+  return [...set].sort((a, b) => (a === NO_AREA) - (b === NO_AREA) || a.localeCompare(b, 'it', { sensitivity: 'base' }));
+}
+// Nessun ambito scelto = tutti. «selected» e' l'elenco degli ambiti spuntati.
+export const filterByAreas = (rows, selected) => (!selected || selected.length === 0 ? (rows || []) : (rows || []).filter(r => selected.includes(areaOf(r))));
+// I mesi con le sole righe degli ambiti scelti (gli altri dati del mese restano uguali)
+export const monthsForAreas = (months, selected) => (!selected || selected.length === 0 ? (months || []) : (months || []).map(m => ({ ...m, rows: filterByAreas(m.rows, selected) })));
+// Le scelte che non esistono piu' nel periodo (ad esempio dopo aver cambiato mese) si lasciano cadere
+export const validAreas = (selected, months) => { const have = new Set(areasOf(months)); return (selected || []).filter(a => have.has(a)); };
+
+// ---- il quadro dei costi in alto: un mese per volta e il totale del periodo, sulle risorse mostrate ----
+export function costOverview(data, months) {
+  if (!hasCosts(data)) return null;
+  const perMonth = (months || []).map(month => ({ month, key: monthKey(month), ...costTotals(data, month, month.rows) }));
+  const sum = (key) => Math.round(perMonth.reduce((n, m) => n + m[key], 0) * 100) / 100;
+  return { perMonth, days: sum('days'), cost: sum('cost'), withoutCor: perMonth.reduce((n, m) => n + m.withoutCor, 0), people: new Set((months || []).flatMap(m => (m.rows || []).map(r => r.memberId))).size };
+}

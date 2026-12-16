@@ -266,33 +266,81 @@ describe('la mia riga è la prima e si vede', () => {
 });
 
 describe('colonna «Costo (gg × COR)» in fondo alla riga, solo per Admin e SuperAdmin', () => {
-  const openMonth = async (period = { year: 2026, month: 3 }) => { render(<AbsencesPanel ambienteId={1} members={members} onUnauthorized={() => {}} />); await screen.findByRole('region', { name: /Marzo 2026|Gennaio 2026|Aprile 2026/ }).catch(() => null); await waitFor(() => expect(service.getAbsences).toHaveBeenCalled()); return period; };
+  const nowKey = () => { const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`; };
+  const openMonth = async () => { render(<AbsencesPanel ambienteId={1} members={members} onUnauthorized={() => {}} />); await waitFor(() => expect(service.getAbsences).toHaveBeenCalled()); await waitFor(() => expect(monthSections().length).toBeGreaterThan(0)); };
   const month = () => monthSections()[0];
-  test('con i costi nella risposta (Admin/SuperAdmin): intestazione, valore per riga in euro, e totale del mese in fondo', async () => {
-    const now = new Date(); const key = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-    costs = { rows: [{ memberId: 1, month: key, days: 7.5, cost: 4500 }, { memberId: 2, month: key, days: 4, cost: null }] }; await openMonth(); await waitFor(() => expect(monthSections().length).toBeGreaterThan(0));
-    const section = month(); const head = within(section).getByRole('columnheader', { name: 'Costo (gg × COR)' }); expect(head).toBeInTheDocument();
+  const overview = () => screen.queryByRole('region', { name: /Totale del mese: giornate lavorate e costo/ });
+  test('con i costi nella risposta (Admin/SuperAdmin): intestazione e valore per riga in euro; «n.d.» senza COR', async () => {
+    costs = { rows: [{ memberId: 1, month: nowKey(), days: 7.5, cost: 4500 }, { memberId: 2, month: nowKey(), days: 4, cost: null }] }; await openMonth();
+    const section = month(); expect(within(section).getByRole('columnheader', { name: 'Costo (gg × COR)' })).toBeInTheDocument();
     const rows = [...section.querySelectorAll('tbody tr')].filter(r => r.querySelector('td.abs-cost')); expect(rows[0].querySelector('td.abs-cost').textContent.replace(/\s/g, ' ')).toMatch(/4\.500,00/); expect(rows[0].querySelector('td.abs-cost').getAttribute('title')).toBe('7,5 giornate lavorate × COR');
     expect(rows[1].querySelector('td.abs-cost').textContent).toBe('n.d.'); expect(rows[1].querySelector('td.abs-cost').getAttribute('title')).toMatch(/non ha il COR/);
-    const foot = section.querySelector('tfoot'); expect(foot.textContent).toContain('Totale del mese: 11,5 giornate lavorate (1 senza COR)'); expect(foot.querySelector('td').textContent.replace(/\s/g, ' ')).toMatch(/4\.500,00/);
+  });
+  test('il totale NON è più in fondo alla griglia: sta in alto, in un riquadro a parte', async () => {
+    costs = { rows: [{ memberId: 1, month: nowKey(), days: 7.5, cost: 4500 }] }; await openMonth(); expect(month().querySelector('tfoot')).toBeNull(); expect(month().textContent).not.toMatch(/Totale del mese/); expect(overview()).toBeInTheDocument();
+  });
+  test('il riquadro in alto è subito sotto la barra del periodo (prima della legenda e delle griglie) e mostra costo grande e giornate', async () => {
+    costs = { rows: [{ memberId: 1, month: nowKey(), days: 7.5, cost: 4500 }, { memberId: 2, month: nowKey(), days: 4, cost: null }] }; await openMonth(); const box = overview(); const bar = document.querySelector('.abs-bar');
+    expect(bar.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); expect(box.compareDocumentPosition(month()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); expect(box.compareDocumentPosition(document.querySelector('.abs-legend')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(box).getByLabelText(/Costo totale/).textContent.replace(/\s/g, ' ')).toMatch(/4\.500,00/); expect(box).toHaveTextContent('11,5 giornate lavorate'); expect(box).toHaveTextContent('2 risorse · tutti gli ambiti'); expect(box).toHaveTextContent('1 mese senza COR (costo non calcolato)');
   });
   test('la colonna è l\'ultima di ogni riga (dopo Disponibili) e i titoli di gruppo la coprono', async () => {
-    const now = new Date(); const key = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`; costs = { rows: [{ memberId: 1, month: key, days: 2, cost: 100 }] }; await openMonth(); await waitFor(() => expect(monthSections().length).toBeGreaterThan(0));
-    const section = month(); const headers = [...section.querySelectorAll('thead tr')[0].querySelectorAll('th')].map(h => h.textContent); expect(headers.at(-1)).toBe('Costo (gg × COR)'); expect(headers.at(-2)).toBe('Disponibili');
-    const cellsInRow = [...section.querySelectorAll('tbody tr')].find(r => r.querySelector('td.abs-cost')).querySelectorAll('th,td').length;
-    const group = section.querySelector('tr.abs-group th'); expect(Number(group.getAttribute('colspan'))).toBe(cellsInRow);          // il titolo di gruppo copre TUTTE le colonne, compresa quella del costo
-    const total = section.querySelector('tfoot tr'); expect([...total.children].reduce((n, c) => n + (Number(c.getAttribute('colspan')) || 1), 0)).toBe(cellsInRow);
+    costs = { rows: [{ memberId: 1, month: nowKey(), days: 2, cost: 100 }] }; await openMonth(); const section = month(); const headers = [...section.querySelectorAll('thead tr')[0].querySelectorAll('th')].map(h => h.textContent); expect(headers.at(-1)).toBe('Costo (gg × COR)'); expect(headers.at(-2)).toBe('Disponibili');
+    const cellsInRow = [...section.querySelectorAll('tbody tr')].find(r => r.querySelector('td.abs-cost')).querySelectorAll('th,td').length; expect(Number(section.querySelector('tr.abs-group th').getAttribute('colspan'))).toBe(cellsInRow);
   });
-  test('chi non riceve i costi (Editor, Client...) non ha la colonna, né il totale, né il COR', async () => {
-    costs = null; await openMonth(); await waitFor(() => expect(monthSections().length).toBeGreaterThan(0)); const section = month(); expect(within(section).queryByRole('columnheader', { name: /Costo/ })).toBeNull(); expect(section.querySelector('td.abs-cost')).toBeNull(); expect(section.querySelector('tfoot')).toBeNull(); expect(section.textContent).not.toMatch(/COR|€/);
+  test('chi non riceve i costi (Editor, Client...) non ha la colonna, né il riquadro, né il COR', async () => {
+    costs = null; await openMonth(); const section = month(); expect(within(section).queryByRole('columnheader', { name: /Costo/ })).toBeNull(); expect(section.querySelector('td.abs-cost')).toBeNull(); expect(overview()).toBeNull(); expect(document.querySelector('.abs').textContent).not.toMatch(/COR|€/);
   });
-  test('senza il campo «costs» nella risposta (server vecchio) la pagina funziona come prima', async () => {
-    await openMonth(); await waitFor(() => expect(monthSections().length).toBeGreaterThan(0)); expect(month().querySelector('.abs-cost')).toBeNull();
+  test('senza il campo «costs» nella risposta (server vecchio) la pagina funziona come prima', async () => { await openMonth(); expect(month().querySelector('.abs-cost')).toBeNull(); expect(overview()).toBeNull(); });
+  test('un Admin senza nessun costo nel mese vede la colonna vuota e il riquadro a zero, senza errori', async () => {
+    costs = { rows: [] }; await openMonth(); expect(within(month()).getByRole('columnheader', { name: 'Costo (gg × COR)' })).toBeInTheDocument(); expect(within(overview()).getByLabelText(/Costo totale/).textContent.replace(/\s/g, ' ')).toMatch(/0,00/); expect(overview()).toHaveTextContent('0 giornate lavorate');
   });
-  test('un Admin senza nessun costo nel mese vede la colonna vuota e il totale a zero, senza errori', async () => {
-    costs = { rows: [] }; await openMonth(); await waitFor(() => expect(monthSections().length).toBeGreaterThan(0)); const section = month(); expect(within(section).getByRole('columnheader', { name: 'Costo (gg × COR)' })).toBeInTheDocument(); expect(section.querySelector('tfoot').textContent).toContain('Totale del mese: – giornate lavorate'); expect(section.querySelector('tfoot td').textContent.replace(/\s/g, ' ')).toMatch(/0,00/);
+  test('i costi di altri mesi non entrano nel totale', async () => {
+    costs = { rows: [{ memberId: 1, month: nowKey(), days: 1, cost: 100 }, { memberId: 1, month: '1999-01', days: 9, cost: 99999 }] }; await openMonth(); expect(within(overview()).getByLabelText(/Costo totale/).textContent.replace(/\s/g, ' ')).toMatch(/100,00/); expect(document.querySelector('.abs').textContent).not.toContain('99.999');
   });
-  test('i costi di altri mesi non entrano nel totale di questo', async () => {
-    const now = new Date(); const key = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`; costs = { rows: [{ memberId: 1, month: key, days: 1, cost: 100 }, { memberId: 1, month: '1999-01', days: 9, cost: 99999 }] }; await openMonth(); await waitFor(() => expect(monthSections().length).toBeGreaterThan(0)); expect(month().querySelector('tfoot').textContent.replace(/\s/g, ' ')).toMatch(/100,00/); expect(month().textContent).not.toContain('99.999');
+});
+
+describe('Ambiti: scegliere le risorse da vedere', () => {
+  const areasRows = (year, month) => { const m = monthFor(year, month); m.rows = [{ ...m.rows[0], memberId: 1, name: 'Anna Rossi', ambito: 'MLC' }, { ...m.rows[1], memberId: 2, name: 'Luca Verdi', ambito: 'SDA' }, { ...m.rows[0], memberId: 3, name: 'Zeno Neri', ambito: null }]; return m; };
+  const nowKey = () => { const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`; };
+  const show = async (extra = {}) => {
+    service.getAbsences.mockImplementation(async (from, to) => { const [fy, fm] = from.split('-').map(Number); const [ty, tm] = to.split('-').map(Number); const months = []; for (let i = fy * 12 + fm - 1; i <= ty * 12 + tm - 1; i++) months.push(areasRows(Math.floor(i / 12), (i % 12) + 1)); return { from, to, contract: 'C', kinds, months, customHolidays: [], canEdit, me, ...(costs !== undefined ? { costs } : {}), ...extra }; });
+    render(<AbsencesPanel ambienteId={1} members={[{ id: 1, risorsa: 'Anna Rossi', ambito: 'MLC' }, { id: 2, risorsa: 'Luca Verdi', ambito: 'SDA' }, { id: 3, risorsa: 'Zeno Neri' }]} onUnauthorized={() => {}} />); await waitFor(() => expect(monthSections().length).toBeGreaterThan(0));
+  };
+  const names = () => [...monthSections()[0].querySelectorAll('tbody th.abs-name:not([colspan])')].map(h => h.textContent.replace('tu', ''));
+  const trigger = () => within(screen.getByRole('group', { name: 'Ambiti' })).getByRole('button', { name: /^Filtra ambiti:/ });
+  const pick = (...values) => { fireEvent.click(trigger()); const dialog = screen.getByRole('dialog', { name: 'Seleziona valori filtro' }); values.forEach(v => fireEvent.click(within(dialog).getByLabelText(v))); fireEvent.keyDown(dialog, { key: 'Escape' }); };
+  test('il filtro «Ambiti» sta nella barra del periodo, dopo la scelta dei mesi, e di partenza dice «Tutti gli ambiti»', async () => {
+    await show(); const group = screen.getByRole('group', { name: 'Ambiti' }); expect(trigger()).toHaveTextContent('Tutti gli ambiti'); const picker = document.querySelector('.abs-nav'); expect(picker.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); expect(document.querySelector('.abs-bar').contains(group)).toBe(true);
+  });
+  test('offre gli ambiti presenti, in ordine, con «Senza ambito» in fondo', async () => {
+    await show(); fireEvent.click(trigger()); expect(within(screen.getByRole('dialog', { name: 'Seleziona valori filtro' })).getAllByRole('checkbox').map(c => c.parentElement.textContent)).toEqual(['MLC', 'SDA', 'Senza ambito']);
+  });
+  test('senza scelte si vedono tutte le risorse; scegliendo un ambito restano solo le sue', async () => {
+    await show(); expect(names()).toEqual(['Anna Rossi', 'Luca Verdi', 'Zeno Neri'].sort((a, b) => 0)); pick('MLC'); expect(names()).toEqual(['Anna Rossi']); expect(trigger()).toHaveTextContent('MLC');
+  });
+  test('più ambiti insieme; «Senza ambito» mostra chi non ne ha', async () => { await show(); pick('MLC', 'SDA'); expect(names()).toEqual(['Anna Rossi', 'Luca Verdi']); pick('MLC', 'SDA', 'Senza ambito'); expect(names()).toEqual(['Zeno Neri']); });
+  test('il pulsante «Tutti» toglie la scelta e riporta tutte le risorse', async () => { await show(); pick('SDA'); fireEvent.click(within(screen.getByRole('group', { name: 'Ambiti' })).getByRole('button', { name: 'Tutti' })); expect(names()).toHaveLength(3); expect(trigger()).toHaveTextContent('Tutti gli ambiti'); expect(within(screen.getByRole('group', { name: 'Ambiti' })).queryByRole('button', { name: 'Tutti' })).toBeNull(); });
+  test('con più mesi anche il riepilogo del periodo segue gli ambiti', async () => {
+    await show(); fireEvent.click(screen.getByRole('button', { name: 'Trimestre' })); await waitFor(() => expect(screen.getByRole('region', { name: 'Riepilogo del periodo' })).toBeInTheDocument()); pick('SDA');
+    const rows = [...screen.getByRole('region', { name: 'Riepilogo del periodo' }).querySelectorAll('tbody tr')]; expect(rows.map(r => r.querySelector('th').textContent)).toEqual(['Luca Verdi']);
+  });
+  test('«Inserisci un periodo» offre solo le risorse degli ambiti scelti', async () => {
+    await show(); pick('SDA'); fireEvent.click(screen.getByRole('button', { name: /Inserisci un periodo/ })); const select = within(screen.getByRole('dialog')).getByLabelText('Risorsa'); expect([...select.querySelectorAll('option')].map(o => o.textContent).filter(Boolean)).toEqual(['Luca Verdi']);
+  });
+  test('per l\'Admin il riquadro dei totali segue gli ambiti scelti (e dice quali)', async () => {
+    costs = { rows: [{ memberId: 1, month: nowKey(), days: 10, cost: 1000 }, { memberId: 2, month: nowKey(), days: 5, cost: 600 }] }; await show(); const box = () => screen.getByRole('region', { name: /Totale del mese: giornate lavorate e costo/ });
+    expect(within(box()).getByLabelText(/Costo totale/).textContent.replace(/\s/g, ' ')).toMatch(/1\.600,00/); expect(box()).toHaveTextContent('3 risorse · tutti gli ambiti'); pick('MLC'); expect(within(box()).getByLabelText(/Costo totale/).textContent.replace(/\s/g, ' ')).toMatch(/1\.000,00/); expect(box()).toHaveTextContent('1 risorsa · MLC'); expect(box()).toHaveTextContent('10 giornate lavorate');
+  });
+  test('con più mesi il riquadro mostra un valore per ogni mese', async () => {
+    costs = { rows: [{ memberId: 1, month: nowKey(), days: 10, cost: 1000 }] }; await show(); fireEvent.click(screen.getByRole('button', { name: 'Trimestre' })); await waitFor(() => expect(screen.getByRole('list', { name: 'Mese per mese' })).toBeInTheDocument()); expect(within(screen.getByRole('list', { name: 'Mese per mese' })).getAllByRole('listitem').length).toBeGreaterThan(1); expect(screen.getByRole('region', { name: /Totale del mese/ })).toHaveTextContent('Totale del periodo');
+  });
+  test('un mese solo: il titolo del riquadro dice quale mese', async () => { costs = { rows: [] }; await show(); expect(screen.getByRole('region', { name: /Totale del mese/ })).toHaveTextContent(/Totale (Gennaio|Febbraio|Marzo|Aprile|Maggio|Giugno|Luglio|Agosto|Settembre|Ottobre|Novembre|Dicembre) \d{4}/); });
+  test('senza risorse nel periodo il filtro non compare', async () => {
+    service.getAbsences.mockImplementation(async (from, to) => ({ from, to, contract: 'C', kinds, months: [{ ...monthFor(2026, 3), rows: [] }], customHolidays: [], canEdit, me })); render(<AbsencesPanel ambienteId={1} members={[]} onUnauthorized={() => {}} />); await waitFor(() => expect(service.getAbsences).toHaveBeenCalled()); await screen.findByText(/Nessuna risorsa attiva in questo mese/); expect(screen.queryByRole('group', { name: 'Ambiti' })).toBeNull();
+  });
+  test('cambiando periodo una scelta di ambito che non esiste più viene lasciata cadere (non resta una tabella vuota)', async () => {
+    await show(); pick('SDA'); service.getAbsences.mockImplementation(async (from, to) => ({ from, to, contract: 'C', kinds, months: [{ ...monthFor(2026, 3), rows: [{ ...monthFor(2026, 3).rows[0], memberId: 1, name: 'Anna Rossi', ambito: 'MLC' }] }], customHolidays: [], canEdit, me })); fireEvent.click(screen.getByRole('button', { name: 'Periodo precedente' }));
+    await waitFor(() => expect(trigger()).toHaveTextContent('Tutti gli ambiti')); expect(names()).toEqual(['Anna Rossi']);
   });
 });

@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getAbsences, setAbsenceDay, setAbsenceRange, addTeamHoliday, deleteTeamHoliday, downloadAbsencesExcel } from '../services/mevService';
-import { hasCosts, costOf, costTotals, PRESETS, MAX_MONTHS, MONTHS_IT, summarize, canEditRow, hasEditableRows, MY_LINK_NOTE, mineMemberId, groupRows, addMonths, monthsBetween, normalizePeriod, periodDates, currentMonth, days, kindOf, textColorFor, todayIn, isoDay } from './absenceModel';
+import { hasCosts, costOf, areasOf, monthsForAreas, validAreas, costOverview, PRESETS, MAX_MONTHS, MONTHS_IT, summarize, canEditRow, hasEditableRows, MY_LINK_NOTE, mineMemberId, groupRows, addMonths, monthsBetween, normalizePeriod, periodDates, currentMonth, days, kindOf, textColorFor, todayIn, isoDay } from './absenceModel';
 import AbsenceImportDialog from './AbsenceImportDialog';
+import ColumnFilter from './ColumnFilter';
 import { euro } from '../utils';
 import './absences.css';
 
@@ -88,11 +89,32 @@ function CostCell({ value }) {
   return <td className="abs-t abs-cost is-strong" title={`${days(value.days)} giornate lavorate × COR`}>{euro.format(value.cost)}</td>;
 }
 
+// Un numero di giornate sempre scritto in cifre (anche zero): nel quadro dei totali un trattino non si legge come «nessuna giornata»
+const plain = n => new Intl.NumberFormat('it-IT', { maximumFractionDigits: 2 }).format(Number(n) || 0);
+
+// Il quadro dei totali, subito sotto la barra del periodo: per ogni mese le giornate lavorate e il costo (giornate x COR) delle risorse che si vedono, e il totale del periodo.
+// Lo vedono solo Admin e SuperAdmin (gli altri non ricevono i costi dal server).
+function CostOverview({ overview, areas }) {
+  if (!overview) return null;
+  const many = overview.perMonth.length > 1;
+  const short = m => `${MONTHS_IT[m.month - 1].slice(0, 3)} ${String(m.year).slice(2)}`;
+  return <section className="abs-ov" aria-label="Totale del mese: giornate lavorate e costo">
+    <div className="abs-ov-head">
+      <strong>{many ? 'Totale del periodo' : `Totale ${overview.perMonth[0]?.month.label || ''}`}</strong>
+      <span className="abs-ov-big" aria-label={`Costo totale ${euro.format(overview.cost)}`}>{euro.format(overview.cost)}</span>
+      <span className="abs-ov-days">{plain(overview.days)} giornate lavorate</span>
+      <span className="abs-muted abs-ov-scope">{overview.people} {overview.people === 1 ? 'risorsa' : 'risorse'}{areas.length ? ` · ${areas.join(', ')}` : ' · tutti gli ambiti'}{overview.withoutCor ? ` · ${overview.withoutCor} ${overview.withoutCor === 1 ? 'mese senza COR (costo non calcolato)' : 'mesi senza COR (costo non calcolato)'}` : ''}</span>
+    </div>
+    {many && <ul className="abs-ov-months" aria-label="Mese per mese">
+      {overview.perMonth.map(m => <li key={m.key}><span className="abs-ov-m">{short(m.month)}</span><b>{euro.format(m.cost)}</b><small>{plain(m.days)} gg</small></li>)}
+    </ul>}
+  </section>;
+}
+
 function MonthGrid({ month, data, onCell, pending }) {
   const today = todayIn(month);
   const showCost = hasCosts(data);          // la colonna del costo la vede solo chi riceve i costi dal server (Admin e SuperAdmin)
   const extra = showCost ? 1 : 0;
-  const totals = showCost ? costTotals(data, month, month.rows) : null;
   const myId = mineMemberId(data);
   const { mine, groups } = useMemo(() => groupRows(month.rows, myId), [month, myId]);
   // Una riga del calendario. La mia riga (se posso modificare solo quella) e' evidenziata; per il resto e' uguale alle altre.
@@ -128,7 +150,6 @@ function MonthGrid({ month, data, onCell, pending }) {
           {group.rows.map(row => renderRow(row, false))}
         </React.Fragment>)}
       </tbody>
-      {showCost && month.rows.length > 0 && <tfoot><tr className="abs-cost-total"><th scope="row" className="abs-name" colSpan={month.days.length + 6}>Totale del mese: {days(totals.days)} giornate lavorate{totals.withoutCor ? ` (${totals.withoutCor} senza COR)` : ''}</th><td className="abs-t abs-cost is-strong" aria-label={`Costo totale ${month.label}`}>{euro.format(totals.cost)}</td></tr></tfoot>}
     </table></div>
   </section>;
 }
@@ -140,6 +161,7 @@ export default function AbsencesPanel({ ambienteId, members, onUnauthorized }) {
   const [brush, setBrush] = useState('X'); const [pending, setPending] = useState(''); const [busy, setBusy] = useState('');
   const [dialog, setDialog] = useState(null); const requestId = useRef(0);
   const dates = useMemo(() => periodDates(period.from, period.to), [period]);
+  const [areas, setAreas] = useState([]);       // gli ambiti scelti: nessuno = tutti
 
   const load = useCallback(async (quiet = false) => {
     const id = ++requestId.current; if (!quiet) setLoading(true);
@@ -178,8 +200,13 @@ export default function AbsencesPanel({ ambienteId, members, onUnauthorized }) {
     setBusy('');
   };
 
+  // Gli ambiti del periodo e le righe da mostrare. Una scelta che non esiste piu' (si e' cambiato mese) si lascia cadere; con nessuna scelta si vede tutto.
+  const allAreas = useMemo(() => areasOf(data?.months), [data]);
+  const chosenAreas = useMemo(() => validAreas(areas, data?.months), [areas, data]);
+  const shownMonths = useMemo(() => monthsForAreas(data?.months, chosenAreas), [data, chosenAreas]);
+  const overview = useMemo(() => costOverview(data, shownMonths), [data, shownMonths]);
   // Chi puo' modificare solo la propria riga trova nel periodo soltanto se stesso; Admin e SuperAdmin tutte le risorse.
-  const peopleForRange = useMemo(() => (members || []).filter(m => canEditRow(data, m.id)).map(m => ({ memberId: m.id, name: m.risorsa })).sort((a, b) => a.name.localeCompare(b.name, 'it')), [members, data]);
+  const peopleForRange = useMemo(() => (members || []).filter(m => canEditRow(data, m.id) && (chosenAreas.length === 0 || chosenAreas.includes((m.ambito || '').trim() || 'Senza ambito'))).map(m => ({ memberId: m.id, name: m.risorsa })).sort((a, b) => a.name.localeCompare(b.name, 'it')), [members, data, chosenAreas]);
   const canEdit = !!data?.canEdit;                       // Admin e SuperAdmin: tutte le righe e tutti gli strumenti
   const canPaint = hasEditableRows(data);                // anche chi puo' modificare solo la propria riga ha bisogno della legenda con il tipo da inserire
   const myNote = !canEdit && data?.me && data.me.status !== 'ok' ? MY_LINK_NOTE[data.me.status] : '';
@@ -191,6 +218,11 @@ export default function AbsencesPanel({ ambienteId, members, onUnauthorized }) {
         {PRESETS.map(p => <button key={p.id} type="button" className={`abs-chip${presetActive(p.id) ? ' is-on' : ''}`} aria-pressed={presetActive(p.id)} onClick={() => change(...Object.values(p.build(new Date())))}>{p.label}</button>)}
       </div>
       <div className="abs-nav"><button type="button" className="abs-btn" aria-label="Periodo precedente" onClick={() => shift(-1)}>‹</button><PeriodPicker from={period.from} to={period.to} onChange={change} /><button type="button" className="abs-btn" aria-label="Periodo successivo" onClick={() => shift(1)}>›</button></div>
+      {data && allAreas.length > 0 && <div className="abs-areas" role="group" aria-label="Ambiti">
+        <span className="abs-areas-label">Ambiti</span>
+        <ColumnFilter ariaLabel="ambiti" placeholder="Tutti gli ambiti" options={allAreas} selected={chosenAreas} onChange={setAreas} />
+        {chosenAreas.length > 0 && <button type="button" className="abs-link" onClick={() => setAreas([])}>Tutti</button>}
+      </div>}
       <div className="abs-tools">
         {canPaint && <button type="button" className="abs-btn" onClick={() => setDialog('range')} disabled={!peopleForRange.length}>＋ Inserisci un periodo</button>}
         {canEdit && <button type="button" className="abs-btn" onClick={() => setDialog('import')}>⬆ Importa dal file Ferie</button>}
@@ -199,6 +231,7 @@ export default function AbsencesPanel({ ambienteId, members, onUnauthorized }) {
         <button type="button" className="abs-btn abs-export" onClick={exportPdf} disabled={!!busy || !data}>{busy === 'pdf' ? 'Preparo…' : '⬇ PDF'}</button>
       </div>
     </div>
+    <CostOverview overview={overview} areas={chosenAreas} />
     {periodNote && <p role="status" className="abs-note">{periodNote}</p>}
     {error && <p role="alert" className="abs-error">{error}</p>}
     {message && <p role="status" className="abs-ok">{message}</p>}
@@ -216,8 +249,8 @@ export default function AbsencesPanel({ ambienteId, members, onUnauthorized }) {
     {data && !canEdit && data.me?.status === 'ok' && <p role="status" className="abs-ok abs-mine">Sei <b>{data.me.name}</b>: puoi inserire e togliere le tue ferie e i tuoi permessi nella tua riga. Le altre righe sono in sola lettura.</p>}
     {myNote && <p role="note" className="abs-note abs-mine">{myNote}</p>}
     {loading && !data && <p className="abs-muted" role="status">Caricamento ferie e permessi…</p>}
-    {data && data.months.length > 1 && <PeriodSummary months={data.months} />}
-    {data && data.months.map(month => <MonthGrid key={`${month.year}-${month.month}`} month={month} data={data} onCell={onCell} pending={pending} />)}
+    {data && shownMonths.length > 1 && <PeriodSummary months={shownMonths} />}
+    {data && shownMonths.map(month => <MonthGrid key={`${month.year}-${month.month}`} month={month} data={data} onCell={onCell} pending={pending} />)}
     {data && <p className="abs-muted abs-foot">I totali contano solo i giorni lavorativi: un’assenza scritta su un sabato, una domenica o una festività non toglie nulla. Periodo massimo {MAX_MONTHS} mesi.</p>}
 
     {dialog === 'range' && data && <RangeDialog data={data} members={peopleForRange} busy={busy === 'range'} onClose={() => setDialog(null)} onApply={applyRange} />}

@@ -1,4 +1,4 @@
-import { hasCosts, costOf, costTotals, monthKey, canEditRow, hasEditableRows, MY_LINK_NOTE, groupRows, mineMemberId, PRESETS, addMonths, monthsBetween, normalizePeriod, periodDates, days, kindOf, textColorFor, summarize, fileStem, todayIn, MAX_MONTHS, isoDay } from './absenceModel';
+import { NO_AREA, areasOf, filterByAreas, monthsForAreas, validAreas, costOverview, hasCosts, costOf, costTotals, monthKey, canEditRow, hasEditableRows, MY_LINK_NOTE, groupRows, mineMemberId, PRESETS, addMonths, monthsBetween, normalizePeriod, periodDates, days, kindOf, textColorFor, summarize, fileStem, todayIn, MAX_MONTHS, isoDay } from './absenceModel';
 
 const NOW = new Date(2026, 10, 18);                                  // 18 novembre 2026
 describe('periodo', () => {
@@ -80,4 +80,41 @@ describe('costo del mese (giornate x COR)', () => {
     expect(costTotals(data, march, rows)).toEqual({ days: 11.5, cost: 4500, withoutCor: 1 }); expect(costTotals(data, march, [rows[0]])).toEqual({ days: 7.5, cost: 4500, withoutCor: 0 }); expect(costTotals(data, march, [])).toEqual({ days: 0, cost: 0, withoutCor: 0 }); expect(costTotals({}, march, rows)).toEqual({ days: 0, cost: 0, withoutCor: 0 });
   });
   test('arrotonda ai centesimi (niente 0,1+0,2)', () => { const d = { costs: { rows: [{ memberId: 1, month: '2026-03', days: 1, cost: 0.1 }, { memberId: 2, month: '2026-03', days: 1, cost: 0.2 }] } }; expect(costTotals(d, march, rows).cost).toBe(0.3); });
+});
+
+describe('ambiti: scegliere quali risorse vedere', () => {
+  const r = (id, name, ambito) => ({ memberId: id, name, ambito, cells: {}, totals: { ferie: 0, recuperi: 0, patrono: 0, assenze: 0, workingDays: 20, available: 20 } });
+  const months = [{ year: 2026, month: 3, rows: [r(1, 'Anna', 'MLC'), r(2, 'Luca', 'Governance'), r(3, 'Zeno', null), r(4, 'Gino', 'MLC')] }, { year: 2026, month: 4, rows: [r(1, 'Anna', 'MLC'), r(5, 'Pia', 'SDA')] }];
+  test('gli ambiti del periodo, in ordine alfabetico, senza ripetizioni, e «Senza ambito» sempre in fondo', () => { expect(areasOf(months)).toEqual(['Governance', 'MLC', 'SDA', NO_AREA]); expect(areasOf([])).toEqual([]); expect(areasOf(undefined)).toEqual([]); });
+  test('«Senza ambito» sta in fondo anche quando il primo a comparire è una risorsa senza ambito, e anche se un ambito si chiama con una lettera che viene dopo', () => {
+    const rows = [r(1, 'a', null), r(2, 'b', 'Zeta'), r(3, 'c', 'Alfa')]; expect(areasOf([{ rows }])).toEqual(['Alfa', 'Zeta', NO_AREA]); expect(areasOf([{ rows: [r(1, 'a', null), r(2, 'b', 'ZZ')] }]).at(-1)).toBe(NO_AREA);
+  });
+  test('gli spazi e le maiuscole non creano ambiti doppi quando sono uguali dopo la pulizia', () => { expect(areasOf([{ rows: [r(1, 'a', ' PM '), r(2, 'b', 'PM')] }])).toEqual(['PM']); });
+  test('nessun ambito scelto = tutte le righe', () => { expect(filterByAreas(months[0].rows, [])).toHaveLength(4); expect(filterByAreas(months[0].rows, undefined)).toHaveLength(4); expect(filterByAreas(undefined, ['MLC'])).toEqual([]); });
+  test('un ambito tiene solo le sue risorse; più ambiti sono «oppure»; «Senza ambito» prende chi non ha ambito', () => {
+    expect(filterByAreas(months[0].rows, ['MLC']).map(x => x.name)).toEqual(['Anna', 'Gino']); expect(filterByAreas(months[0].rows, ['MLC', 'Governance']).map(x => x.name)).toEqual(['Anna', 'Luca', 'Gino']); expect(filterByAreas(months[0].rows, [NO_AREA]).map(x => x.name)).toEqual(['Zeno']); expect(filterByAreas(months[0].rows, ['Inesistente'])).toEqual([]);
+  });
+  test('il filtro non confonde ambiti con nomi simili («PM» non prende «PMO»)', () => { const rows = [r(1, 'a', 'PM'), r(2, 'b', 'PMO'), r(3, 'c', 'Test e PM')]; expect(filterByAreas(rows, ['PM']).map(x => x.name)).toEqual(['a']); });
+  test('i mesi filtrati tengono tutto il resto del mese e non modificano l\'originale', () => {
+    const copy = JSON.stringify(months); const out = monthsForAreas(months, ['SDA']); expect(out.map(m => m.rows.length)).toEqual([0, 1]); expect(out[1]).toMatchObject({ year: 2026, month: 4 }); expect(JSON.stringify(months)).toBe(copy); expect(monthsForAreas(months, [])).toBe(months);
+  });
+  test('le scelte che non esistono più nel periodo si lasciano cadere', () => { expect(validAreas(['MLC', 'Morto'], months)).toEqual(['MLC']); expect(validAreas(undefined, months)).toEqual([]); expect(validAreas(['MLC'], [])).toEqual([]); });
+});
+describe('il quadro dei costi in alto', () => {
+  const r = (id, name, ambito) => ({ memberId: id, name, ambito, cells: {}, totals: {} });
+  const months = [{ year: 2026, month: 3, rows: [r(1, 'Anna', 'MLC'), r(2, 'Luca', 'SDA')] }, { year: 2026, month: 4, rows: [r(1, 'Anna', 'MLC'), r(2, 'Luca', 'SDA')] }];
+  const data = { costs: { rows: [{ memberId: 1, month: '2026-03', days: 10, cost: 1000 }, { memberId: 2, month: '2026-03', days: 5, cost: 600.55 }, { memberId: 1, month: '2026-04', days: 8, cost: 800 }, { memberId: 2, month: '2026-04', days: 2, cost: null }] } };
+  test('senza i costi (chi non è Admin) non c\'è alcun quadro', () => { expect(costOverview({}, months)).toBeNull(); expect(costOverview({ costs: null }, months)).toBeNull(); expect(costOverview(null, months)).toBeNull(); });
+  test('totale del periodo e un valore per mese, sulle risorse mostrate', () => {
+    const o = costOverview(data, months); expect(o.cost).toBe(2400.55); expect(o.days).toBe(25); expect(o.withoutCor).toBe(1); expect(o.people).toBe(2); expect(o.perMonth.map(m => [m.key, m.cost, m.days])).toEqual([['2026-03', 1600.55, 15], ['2026-04', 800, 10]]);
+  });
+  test('con gli ambiti scelti il totale conta solo quelle risorse', () => { const o = costOverview(data, monthsForAreas(months, ['MLC'])); expect(o.cost).toBe(1800); expect(o.days).toBe(18); expect(o.people).toBe(1); expect(o.withoutCor).toBe(0); expect(costOverview(data, monthsForAreas(months, ['SDA'])).cost).toBe(600.55); });
+  test('un ambito senza nessuna risorsa dà zero, senza errori', () => { const o = costOverview(data, monthsForAreas(months, ['Inesistente'])); expect(o.cost).toBe(0); expect(o.days).toBe(0); expect(o.people).toBe(0); expect(costOverview(data, []).cost).toBe(0); });
+  test('arrotonda ai centesimi', () => { const d = { costs: { rows: [{ memberId: 1, month: '2026-03', days: 1, cost: 0.1 }, { memberId: 2, month: '2026-03', days: 1, cost: 0.2 }] } }; expect(costOverview(d, [months[0]]).cost).toBe(0.3); });
+  test('il totale del periodo è la somma dei mesi anche con tanti decimali (niente errori di virgola mobile)', () => {
+    const months = Array.from({ length: 6 }, (_, i) => ({ year: 2026, month: i + 1, rows: [r(1, 'Anna', 'MLC')] })); const amounts = [1380.75, 4200.33, 999.99, 6408.54, 8782.44, 7097.52];
+    const d = { costs: { rows: amounts.map((cost, i) => ({ memberId: 1, month: `2026-0${i + 1}`, days: 3.3, cost })) } };
+    const raw = amounts.reduce((n, x) => n + x, 0); expect(raw).not.toBe(Math.round(raw * 100) / 100);          // la somma «grezza» ha un errore di virgola mobile
+    const o = costOverview(d, months); expect(o.cost).toBe(28869.57); expect(String(o.cost)).toBe('28869.57'); expect(o.days).toBe(19.8);
+  });
 });
