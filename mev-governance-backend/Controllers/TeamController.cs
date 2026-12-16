@@ -174,15 +174,19 @@ public class TeamController : BaseController
         return Ok(new { created = plan.Created, updated = plan.Updated, effortsAdded = plan.EffortsAdded, effortsUpdated = plan.EffortsUpdated, effortsRemoved = plan.EffortsRemoved, calendarDaysAdded = calendar.Added, calendarDaysRemoved = calendar.Removed, calendarMonths = calendar.Months, warnings = plan.Warnings });
     }
 
-    // ── GET /api/team/efforts?from=2026-01&to=2026-12 ─────────────────────────
-    // Le giornate per mese di ogni risorsa. Solo Admin e SuperAdmin (come l'anagrafica con i costi).
+    // ── GET /api/team/efforts ─────────────────────────────────────────────────
+    // Le giornate lavorate per mese di ogni risorsa e il loro costo, calcolati dal calendario «Ferie e Permessi» di questo contratto (X = 1 giornata, M e P = mezza giornata) x il COR.
+    // Non e' un dato salvato: segue ogni modifica del calendario. Solo Admin e SuperAdmin (come l'anagrafica con i costi).
     [HttpGet("efforts")]
     [Authorize(Policy = "AdminOrSuper")]
     public IActionResult GetEfforts()
     {
         var ambienteId = GetAmbienteId();
-        var items = _db.TeamEfforts.Where(e => e.AmbienteId == ambienteId).OrderBy(e => e.TeamMemberId).ThenBy(e => e.Month).ToList();
-        return Ok(items.Select(e => new { memberId = e.TeamMemberId, month = e.Month.ToString("yyyy-MM"), days = e.Days }));
+        var members = _db.TeamMembers.Where(t => t.AmbienteId == ambienteId).ToList();
+        var absences = _db.TeamAbsences.Where(a => a.AmbienteId == ambienteId).ToList();
+        if (absences.Count == 0) return Ok(new List<object>());
+        var holidays = AbsenceCalendar.Holidays(absences.Min(a => a.Day), absences.Max(a => a.Day), _db.TeamHolidays.Where(h => h.AmbienteId == ambienteId).ToList());
+        return Ok(WorkedDays.Compute(absences, members, holidays).Select(w => new { memberId = w.MemberId, month = w.Month, days = w.Days, cost = w.Cost }));
     }
 
     // ── Accesso all'app per un membro del Team ───────────────────────────────

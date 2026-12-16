@@ -122,27 +122,98 @@ public static class EffortCalendarRegression
         // ---- mesi vuoti nel file non cancellano il calendario degli altri mesi ----
         check(Cal(anna, 2026, 4).Count == 10, "un mese che il file non nomina resta com'era");
 
-        // ---- i costi: solo per Admin e SuperAdmin ----
+        // ---- il costo si calcola in automatico dalle X del calendario (X = 1 giornata, M e P = mezza) x COR: niente import, niente dati salvati ----
+        // contratto SENZA nessun import: il calendario e' compilato a mano
+        var manualEnv = new Ambiente { CodiceContratto = "EFC-MAN", IsActive = true }; db.Ambienti.Add(manualEnv); db.SaveChanges();
+        var bruno = new TeamMember { AmbienteId = manualEnv.Id, Risorsa = "Bruno Manuale", Email = "bruno@x.it", Ambito = "PM", Cor = 500m }; var carla = new TeamMember { AmbienteId = manualEnv.Id, Risorsa = "Carla Senzacor", Email = "carla@x.it", Ambito = "PM" };
+        db.TeamMembers.AddRange(bruno, carla); db.SaveChanges();
+        var handCal = Abs("Admin", manualEnv.Id); var march2 = new[] { "2026-03-02", "2026-03-03", "2026-03-04", "2026-03-05" };
+        foreach (var d in march2) handCal.SetDay(new TeamAbsencesController.SetRequest(bruno.Id, d, "X"));
+        handCal.SetDay(new TeamAbsencesController.SetRequest(bruno.Id, "2026-03-06", "M")); handCal.SetDay(new TeamAbsencesController.SetRequest(bruno.Id, "2026-03-09", "P"));
+        handCal.SetDay(new TeamAbsencesController.SetRequest(carla.Id, "2026-03-02", "X"));
+        JsonElement CostsOf(string role, int ambiente, string from = "2026-03-01", string to = "2026-03-31") => JsonDocument.Parse(JsonSerializer.Serialize(((OkObjectResult)Abs(role, ambiente).Get(from, to)).Value, new JsonSerializerOptions(JsonSerializerDefaults.Web))).RootElement.GetProperty("costs");
+        JsonElement? CostRow(JsonElement costs, int memberId, string month) { foreach (var r in costs.GetProperty("rows").EnumerateArray()) if (r.GetProperty("memberId").GetInt32() == memberId && r.GetProperty("month").GetString() == month) return r; return null; }
+        var c1 = CostsOf("Admin", manualEnv.Id);
+        check(!db.TeamEfforts.Any(e => e.AmbienteId == manualEnv.Id), "in questo contratto non e' stato importato niente (nessuna giornata salvata)");
+        var bm = CostRow(c1, bruno.Id, "2026-03")!.Value;
+        check(bm.GetProperty("days").GetDecimal() == 5m && bm.GetProperty("cost").GetDecimal() == 2500m, "4 X + una M + una P = 5 giornate x COR 500 = 2.500, anche senza nessun import");
+        check(CostRow(c1, carla.Id, "2026-03")!.Value.GetProperty("days").GetDecimal() == 1m && CostRow(c1, carla.Id, "2026-03")!.Value.GetProperty("cost").ValueKind == JsonValueKind.Null, "senza COR le giornate ci sono e il costo e' vuoto (null), non zero");
+
+        // ogni modifica del calendario cambia il costo, da sola
+        handCal.SetDay(new TeamAbsencesController.SetRequest(bruno.Id, "2026-03-10", "X"));
+        check(CostRow(CostsOf("Admin", manualEnv.Id), bruno.Id, "2026-03")!.Value.GetProperty("cost").GetDecimal() == 3000m, "aggiungo una X: 6 giornate = 3.000");
+        handCal.SetDay(new TeamAbsencesController.SetRequest(bruno.Id, "2026-03-02", null));
+        check(CostRow(CostsOf("Admin", manualEnv.Id), bruno.Id, "2026-03")!.Value.GetProperty("cost").GetDecimal() == 2500m, "tolgo una X: 5 giornate = 2.500");
+        handCal.SetDay(new TeamAbsencesController.SetRequest(bruno.Id, "2026-03-03", "RF"));
+        check(CostRow(CostsOf("Admin", manualEnv.Id), bruno.Id, "2026-03")!.Value.GetProperty("cost").GetDecimal() == 2000m, "una X cambiata in recupero ferie (RF) non e' piu' una giornata lavorata: 4 giornate = 2.000");
+        handCal.SetDay(new TeamAbsencesController.SetRequest(bruno.Id, "2026-03-04", "SP"));
+        check(CostRow(CostsOf("Admin", manualEnv.Id), bruno.Id, "2026-03")!.Value.GetProperty("days").GetDecimal() == 3m, "anche il Santo Patrono non conta: 3 giornate");
+        handCal.SetDay(new TeamAbsencesController.SetRequest(bruno.Id, "2026-03-04", "M"));
+        check(CostRow(CostsOf("Admin", manualEnv.Id), bruno.Id, "2026-03")!.Value.GetProperty("days").GetDecimal() == 3.5m, "una M vale mezza giornata: 3,5");
+        bruno.Cor = 700m; db.SaveChanges();
+        check(CostRow(CostsOf("Admin", manualEnv.Id), bruno.Id, "2026-03")!.Value.GetProperty("cost").GetDecimal() == 2450m, "se cambia il COR della risorsa, il costo cambia subito (3,5 x 700 = 2.450)");
+        bruno.Cor = 500m; db.SaveChanges();
+
+        // tipi scritti con minuscole o spazi (dati vecchi o scritti a mano nel database): contano come i corrispondenti
+        db.TeamAbsences.Add(new TeamAbsence { AmbienteId = manualEnv.Id, TeamMemberId = carla.Id, Day = D(2026, 3, 11), Kind = " x " }); db.TeamAbsences.Add(new TeamAbsence { AmbienteId = manualEnv.Id, TeamMemberId = carla.Id, Day = D(2026, 3, 12), Kind = "m" }); db.SaveChanges();
+        check(CostRow(CostsOf("Admin", manualEnv.Id), carla.Id, "2026-03")!.Value.GetProperty("days").GetDecimal() == 2.5m, "« x » e «m» scritti con minuscole e spazi contano come X e M: 1 + 1 + 0,5 = 2,5");
+        // i centesimi: il costo si arrotonda a due decimali
+        var cents = new TeamMember { AmbienteId = manualEnv.Id, Risorsa = "Centesimi Esatti", Email = "c@x.it", Cor = 601.358946150928m }; db.TeamMembers.Add(cents); db.SaveChanges();
+        foreach (var d in new[] { "2026-03-02", "2026-03-03", "2026-03-04" }) handCal.SetDay(new TeamAbsencesController.SetRequest(cents.Id, d, "X"));
+        check(CostRow(CostsOf("Admin", manualEnv.Id), cents.Id, "2026-03")!.Value.GetProperty("cost").GetDecimal() == 1804.08m, "3 x 601,358946… = 1.804,08: il costo e' arrotondato ai centesimi");
+
+        // mezzo centesimo: lo stesso arrotondamento del browser (verso l'alto), non quello «al pari» di .NET (0,5 x 3,01 = 1,505 -> 1,51 e non 1,50)
+        check(WorkedDays.Cost(0.5m, 3.01m) == 1.51m && WorkedDays.Cost(1m, 0.005m) == 0.01m && WorkedDays.Cost(2.5m, 0.01m) == 0.03m && WorkedDays.Cost(3m, 601.358946150928m) == 1804.08m, "il costo arrotonda il mezzo centesimo per eccesso, come il browser: i due non possono differire di un centesimo");
+        check(WorkedDays.Cost(2m, null) == null && WorkedDays.Cost(2m, 0m) == null && WorkedDays.Cost(0m, 100m) == 0m, "senza COR niente costo; zero giornate costano zero");
+        check(WorkedDays.Weight("X") == 1m && WorkedDays.Weight("M") == 0.5m && WorkedDays.Weight("P") == 0.5m && WorkedDays.Weight("RP") == 0m && WorkedDays.Weight("RF") == 0m && WorkedDays.Weight("SP") == 0m && WorkedDays.Weight(null) == 0m && WorkedDays.Weight("Z") == 0m, "pesi: X 1, M e P 0,5; recuperi, patrono e tipi sconosciuti 0");
+
+        // i mesi sono separati, e i giorni non lavorativi non contano
+        handCal.SetDay(new TeamAbsencesController.SetRequest(bruno.Id, "2026-04-01", "X")); handCal.SetDay(new TeamAbsencesController.SetRequest(bruno.Id, "2026-04-07", "X"));
+        var two = CostsOf("Admin", manualEnv.Id, "2026-03-01", "2026-04-30"); check(CostRow(two, bruno.Id, "2026-04")!.Value.GetProperty("days").GetDecimal() == 2m && CostRow(two, bruno.Id, "2026-03")!.Value.GetProperty("days").GetDecimal() == 3.5m, "con piu' mesi, uno per volta: marzo 3,5 e aprile 2");
+        db.TeamAbsences.Add(new TeamAbsence { AmbienteId = manualEnv.Id, TeamMemberId = bruno.Id, Day = D(2026, 3, 14), Kind = "X" }); db.SaveChanges();     // un sabato scritto a forza (da un vecchio import)
+        check(CostRow(CostsOf("Admin", manualEnv.Id), bruno.Id, "2026-03")!.Value.GetProperty("days").GetDecimal() == 3.5m, "una X scritta su un sabato non e' una giornata lavorata");
+        check(CostRow(CostsOf("Admin", manualEnv.Id, "2026-06-01", "2026-06-30"), bruno.Id, "2026-06") == null && CostsOf("Admin", manualEnv.Id, "2026-06-01", "2026-06-30").GetProperty("rows").GetArrayLength() == 0, "un mese senza giorni non ha nessuna riga di costo");
+
+        // un festivo aggiunto dal team (chiusura) non e' una giornata lavorata, anche se ci sta scritta una X
+        db.TeamHolidays.Add(new TeamHoliday { AmbienteId = manualEnv.Id, Day = D(2026, 3, 16), Name = "Chiusura" }); db.TeamAbsences.Add(new TeamAbsence { AmbienteId = manualEnv.Id, TeamMemberId = cents.Id, Day = D(2026, 3, 16), Kind = "X" }); db.SaveChanges();
+        check(CostRow(CostsOf("Admin", manualEnv.Id), cents.Id, "2026-03")!.Value.GetProperty("days").GetDecimal() == 3m, "una X scritta sul giorno di chiusura aggiunto dal team non e' una giornata lavorata");
+        check(Team("Admin", manualEnv.Id) is var tm && J(tm.GetEfforts()).EnumerateArray().Single(x => x.GetProperty("memberId").GetInt32() == cents.Id && x.GetProperty("month").GetString() == "2026-03").GetProperty("days").GetDecimal() == 3m, "anche nell'elenco per la scheda della risorsa il giorno di chiusura non conta");
+        // chi importa e chi no: stessa regola, stesso risultato
         db.TeamEfforts.RemoveRange(db.TeamEfforts.Where(e => e.AmbienteId == env.Id)); db.SaveChanges();
-        team.ImportCost(new TeamController.CostImportRequest(new List<CostRow> { Row("Rossi Anna", "anna@x.it", 600m, ("2026-03-01", 7.5m)), Row("Senza Cor", "sc@x.it", 0m, ("2026-03-01", 4m)) }));
-        string From(string role) => JsonSerializer.Serialize(((OkObjectResult)Abs(role, env.Id).Get("2026-03-01", "2026-03-31")).Value, new JsonSerializerOptions(JsonSerializerDefaults.Web));
-        var adminJson = JsonDocument.Parse(From("Admin")).RootElement; var costs = adminJson.GetProperty("costs").GetProperty("rows").EnumerateArray().ToList();
-        var annaCost = costs.Single(c => c.GetProperty("memberId").GetInt32() == anna);
-        check(annaCost.GetProperty("month").GetString() == "2026-03" && annaCost.GetProperty("days").GetDecimal() == 7.5m && annaCost.GetProperty("cost").GetDecimal() == 4500m, "per l'Admin: giornate 7,5 e costo = 7,5 x 600 = 4.500");
-        check(costs.Single(c => c.GetProperty("memberId").GetInt32() == Id("Senza Cor")).GetProperty("cost").ValueKind == JsonValueKind.Null, "senza COR il costo e' vuoto (null), non zero");
-        check(JsonDocument.Parse(From("SuperAdmin")).RootElement.TryGetProperty("costs", out var sup) && sup.ValueKind == JsonValueKind.Object, "anche il SuperAdmin riceve i costi");
+        var annaNow = CostRow(CostsOf("Admin", env.Id), anna, "2026-03")!.Value;
+        check(annaNow.GetProperty("days").GetDecimal() == Weight(Cal(anna, 2026, 3).Where(a => AbsenceCalendar.Find(a.Kind)!.Group == "ferie" && a.Kind is "X" or "M" or "P")) && annaNow.GetProperty("cost").GetDecimal() == annaNow.GetProperty("days").GetDecimal() * 600m, "dopo un import il costo e' lo stesso calcolo sulle X messe nel calendario: anche cancellando i dati importati il costo resta (non dipende da loro)");
+
+        // i costi: solo per Admin e SuperAdmin
+        check(JsonDocument.Parse(JsonSerializer.Serialize(((OkObjectResult)Abs("SuperAdmin", env.Id).Get("2026-03-01", "2026-03-31")).Value, new JsonSerializerOptions(JsonSerializerDefaults.Web))).RootElement.GetProperty("costs").ValueKind == JsonValueKind.Object, "anche il SuperAdmin riceve i costi");
         foreach (var role in new[] { "Editor", "Developer", "Bid Manager", "Client" })
         {
-            var text = From(role);
-            check(JsonDocument.Parse(text).RootElement.GetProperty("costs").ValueKind == JsonValueKind.Null && !text.Contains("4500") && !text.Contains("\"cost\"") && !text.Contains("\"days\":7.5"), $"{role}: «costs» e' vuoto (null): nessun costo e nessuna giornata lavorata nella risposta");
-            check(!text.Contains("600"), $"{role}: nemmeno il COR");
+            var text = JsonSerializer.Serialize(((OkObjectResult)Abs(role, manualEnv.Id).Get("2026-03-01", "2026-03-31")).Value, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            check(JsonDocument.Parse(text).RootElement.GetProperty("costs").ValueKind == JsonValueKind.Null && !text.Contains("2500") && !text.Contains("\"cost\"") && !text.Contains("\"days\":3.5"), $"{role}: «costs» e' vuoto (null): nessun costo e nessuna giornata lavorata nella risposta");
+            check(!text.Contains("500"), $"{role}: nemmeno il COR");
         }
+
+        // contratti separati: ognuno ha i suoi costi
         var foreign = new TeamMember { AmbienteId = other.Id, Risorsa = "Altro Contratto", Email = "ac@x.it", Cor = 1000m }; db.TeamMembers.Add(foreign); db.SaveChanges();
-        db.TeamEfforts.Add(new TeamEffort { AmbienteId = other.Id, TeamMemberId = foreign.Id, Month = march, Days = 3m }); db.SaveChanges();
-        var otherJson = JsonSerializer.Serialize(((OkObjectResult)Abs("Admin", other.Id).Get("2026-03-01", "2026-03-31")).Value, new JsonSerializerOptions(JsonSerializerDefaults.Web));
-        check(!otherJson.Contains("4500") && otherJson.Contains("3000"), "un altro contratto vede i suoi costi (3 x 1000) e non quelli di questo");
-        check(!From("Admin").Contains("3000") && !adminJson.GetProperty("costs").GetProperty("rows").EnumerateArray().Any(c => c.GetProperty("memberId").GetInt32() == foreign.Id), "e questo contratto non vede quelli dell'altro");
-        var exportBytes = ((FileContentResult)Abs("Editor", env.Id).Export("2026-03-01", "2026-03-31")).FileContents;
-        using (var wb = new ClosedXML.Excel.XLWorkbook(new MemoryStream(exportBytes))) { var all = string.Join(" ", wb.Worksheets.SelectMany(w => w.CellsUsed().Select(c => c.GetString()))); check(!all.Contains("4500") && !all.Contains("4.500") && !all.Contains("Costo") && !all.Contains("COR"), "l'Excel da condividere con il cliente non contiene mai costi ne' COR"); }
+        foreach (var d in new[] { "2026-03-02", "2026-03-03", "2026-03-04" }) Abs("Admin", other.Id).SetDay(new TeamAbsencesController.SetRequest(foreign.Id, d, "X"));
+        check(CostRow(CostsOf("Admin", other.Id), foreign.Id, "2026-03")!.Value.GetProperty("cost").GetDecimal() == 3000m, "un altro contratto ha i suoi costi (3 x 1000)");
+        check(CostRow(CostsOf("Admin", manualEnv.Id), foreign.Id, "2026-03") == null && CostRow(CostsOf("Admin", other.Id), bruno.Id, "2026-03") == null && !CostsOf("Admin", env.Id).GetProperty("rows").EnumerateArray().Any(r => r.GetProperty("memberId").GetInt32() == foreign.Id), "e nessun contratto vede i costi di un altro");
+        var empty = new Ambiente { CodiceContratto = "EFC-VUOTO", IsActive = true }; db.Ambienti.Add(empty); db.SaveChanges(); db.TeamMembers.Add(new TeamMember { AmbienteId = empty.Id, Risorsa = "Solo Anagrafica", Cor = 100m }); db.SaveChanges();
+        check(CostsOf("Admin", empty.Id).GetProperty("rows").GetArrayLength() == 0, "un contratto con risorse ma senza nessun giorno nel calendario non ha costi (non e' un errore)");
+
+        // il file da condividere con il cliente non contiene mai costi
+        var exportBytes = ((FileContentResult)Abs("Editor", manualEnv.Id).Export("2026-03-01", "2026-03-31")).FileContents;
+        using (var wb = new ClosedXML.Excel.XLWorkbook(new MemoryStream(exportBytes))) { var all = string.Join(" ", wb.Worksheets.SelectMany(w => w.CellsUsed().Select(c => c.GetString()))); check(!all.Contains("2500") && !all.Contains("2.500") && !all.Contains("Costo") && !all.Contains("COR"), "l'Excel da condividere con il cliente non contiene mai costi ne' COR"); }
+
+        // anche l'elenco delle giornate (per la scheda della risorsa) e' calcolato dal calendario
+        var list = J(Team("Admin", manualEnv.Id).GetEfforts()).EnumerateArray().ToList();
+        check(list.Any(x => x.GetProperty("memberId").GetInt32() == bruno.Id && x.GetProperty("month").GetString() == "2026-03" && x.GetProperty("days").GetDecimal() == 3.5m && x.GetProperty("cost").GetDecimal() == 1750m), "l'elenco delle giornate per la scheda risorsa segue il calendario (3,5 x 500 = 1.750)");
+        check(!J(Team("Admin", empty.Id).GetEfforts()).EnumerateArray().Any() && !J(Team("Admin", other.Id).GetEfforts()).EnumerateArray().Any(x => x.GetProperty("memberId").GetInt32() == bruno.Id), "e per contratto: un contratto vuoto non ne ha, e non vede quelle degli altri");
+        var otherList = J(Team("Admin", other.Id).GetEfforts()).EnumerateArray().Select(x => x.GetProperty("memberId").GetInt32()).Distinct().ToList();
+        check(otherList.SequenceEqual(new[] { foreign.Id }), "l'elenco di un contratto contiene SOLO le sue risorse (nessuna di quelle degli altri contratti, che pure hanno giornate)");
+        var envList = J(Team("Admin", env.Id).GetEfforts()).EnumerateArray().Select(x => x.GetProperty("memberId").GetInt32()).Distinct().ToList();
+        check(!envList.Contains(foreign.Id) && !envList.Contains(bruno.Id) && envList.Contains(anna), "e un altro ancora vede le sue (Anna) e non quelle altrui");
+        // un'assenza di una risorsa di un altro contratto scritta per errore con l'AmbienteId di questo non entra nei costi di questo
+        db.TeamAbsences.Add(new TeamAbsence { AmbienteId = manualEnv.Id, TeamMemberId = foreign.Id, Day = D(2026, 3, 18), Kind = "X" }); db.SaveChanges();
+        check(CostRow(CostsOf("Admin", manualEnv.Id), foreign.Id, "2026-03") == null && !J(Team("Admin", manualEnv.Id).GetEfforts()).EnumerateArray().Any(x => x.GetProperty("memberId").GetInt32() == foreign.Id), "un'assenza di una risorsa che non e' di questo contratto non genera nessun costo");
     }
 }

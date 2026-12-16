@@ -292,8 +292,14 @@ describe('colonna «Costo (gg × COR)» in fondo alla riga, solo per Admin e Sup
     costs = null; await openMonth(); const section = month(); expect(within(section).queryByRole('columnheader', { name: /Costo/ })).toBeNull(); expect(section.querySelector('td.abs-cost')).toBeNull(); expect(overview()).toBeNull(); expect(document.querySelector('.abs').textContent).not.toMatch(/COR|€/);
   });
   test('senza il campo «costs» nella risposta (server vecchio) la pagina funziona come prima', async () => { await openMonth(); expect(month().querySelector('.abs-cost')).toBeNull(); expect(overview()).toBeNull(); });
-  test('un Admin senza nessun costo nel mese vede la colonna vuota e il riquadro a zero, senza errori', async () => {
-    costs = { rows: [] }; await openMonth(); expect(within(month()).getByRole('columnheader', { name: 'Costo (gg × COR)' })).toBeInTheDocument(); expect(within(overview()).getByLabelText(/Costo totale/).textContent.replace(/\s/g, ' ')).toMatch(/0,00/); expect(overview()).toHaveTextContent('0 giornate lavorate');
+  test('un Admin in un contratto senza nessuna giornata lavorata non vede «0,00 €»: il riquadro spiega da dove nasce il costo', async () => {
+    costs = { rows: [] }; await openMonth(); expect(within(month()).getByRole('columnheader', { name: 'Costo (gg × COR)' })).toBeInTheDocument(); const box = overview(); expect(box).toHaveTextContent('Nessuna giornata lavorata nel calendario'); expect(box).toHaveTextContent('X (giorno intero)'); expect(box).toHaveTextContent('M e P (mezza giornata)'); expect(box).toHaveTextContent('COR');
+    expect(within(box).queryByLabelText(/Costo totale/)).toBeNull(); expect(box.textContent).not.toMatch(/0,00/);
+  });
+  test('con gli ambiti scelti e nessuna giornata, il messaggio dice per quali ambiti', async () => {
+    costs = { rows: [{ memberId: 1, month: nowKey(), days: 5, cost: 100 }] }; await openMonth(); expect(within(overview()).getByLabelText(/Costo totale/)).toBeInTheDocument();
+    const group = screen.getByRole('group', { name: 'Ambiti' }); fireEvent.click(within(group).getByRole('button', { name: /^Filtra ambiti:/ })); const dialog = screen.getByRole('dialog', { name: 'Seleziona valori filtro' }); fireEvent.click(within(dialog).getByLabelText('Senza ambito')); fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(overview()).toHaveTextContent('Nessuna giornata lavorata nel calendario per Senza ambito');
   });
   test('i costi di altri mesi non entrano nel totale', async () => {
     costs = { rows: [{ memberId: 1, month: nowKey(), days: 1, cost: 100 }, { memberId: 1, month: '1999-01', days: 9, cost: 99999 }] }; await openMonth(); expect(within(overview()).getByLabelText(/Costo totale/).textContent.replace(/\s/g, ' ')).toMatch(/100,00/); expect(document.querySelector('.abs').textContent).not.toContain('99.999');

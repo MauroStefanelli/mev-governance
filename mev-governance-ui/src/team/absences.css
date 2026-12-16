@@ -110,6 +110,8 @@
 .abs-ov-big { font-size: 26px; font-weight: 800; color: #0f172a; letter-spacing: -.5px; }
 .abs-ov-days { font-size: 15px; font-weight: 700; color: #334155; }
 .abs-ov-scope { font-size: 12px; }
+.abs-ov-empty { border-left-color: #94a3b8; background: #f8fafc; }
+.abs-ov-empty .abs-ov-days { font-weight: 500; color: #475569; font-size: 14px; }
 .abs-ov-months { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
 .abs-ov-months li { display: inline-flex; align-items: baseline; gap: 6px; padding: 5px 10px; background: #fff; border: 1px solid #dbe4f0; border-radius: 9px; font-size: 13px; }
 .abs-ov-m { font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; }

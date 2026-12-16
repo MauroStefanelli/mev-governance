@@ -29,3 +29,8 @@ describe('riepilogo di un anno', () => {
   test('ha sempre i 12 mesi dell\'anno', () => { expect(y.months).toHaveLength(12); expect(y.months[0]).toBe('2026-01'); expect(y.months[11]).toBe('2026-12'); });
   test('senza dati non si rompe', () => { expect(summarizeYear(members, [], '2026').rows).toEqual([]); expect(summarizeYear(undefined, undefined, '2026').totals.allDays).toBe(0); });
 });
+
+describe('il costo della scheda è lo stesso che calcola il server (giornate x COR, due decimali)', () => {
+  test.each([[3, 601.358946150928, 1804.08], [3.5, 700, 2450], [5, 500, 2500], [0.5, 451.1, 225.55], [22.5, 653.26, 14698.35], [1, 0.005, 0.01], [0.5, 3.01, 1.51], [2.5, 0.01, 0.03]])('%s gg x %s = %s', (daysWorked, cor, expected) => { expect(monthCost(daysWorked, cor)).toBe(expected); });
+  test('senza COR niente costo, con le giornate che restano', () => { expect(monthCost(3.5, null)).toBeNull(); expect(monthCost(3.5, 0)).toBeNull(); });
+});

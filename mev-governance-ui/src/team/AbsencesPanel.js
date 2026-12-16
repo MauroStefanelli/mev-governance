@@ -96,6 +96,8 @@ const plain = n => new Intl.NumberFormat('it-IT', { maximumFractionDigits: 2 }).
 // Lo vedono solo Admin e SuperAdmin (gli altri non ricevono i costi dal server).
 function CostOverview({ overview, areas }) {
   if (!overview) return null;
+  // Nessuna giornata lavorata nel periodo (nel calendario non c'e' nessuna X, M o P per le risorse che si vedono): non un «0,00 €» che sembra un guasto, ma la spiegazione
+  if (overview.days === 0 && overview.cost === 0) return <section className="abs-ov abs-ov-empty" aria-label="Totale del mese: giornate lavorate e costo"><strong>{overview.perMonth.length > 1 ? 'Totale del periodo' : `Totale ${overview.perMonth[0]?.month.label || ''}`}</strong> <span className="abs-ov-days">Nessuna giornata lavorata nel calendario{areas.length ? ` per ${areas.join(', ')}` : ''}: il costo si calcola dalle X (giorno intero) e dalle M e P (mezza giornata) inserite per ogni risorsa, per il suo COR.</span></section>;
   const many = overview.perMonth.length > 1;
   const short = m => `${MONTHS_IT[m.month - 1].slice(0, 3)} ${String(m.year).slice(2)}`;
   return <section className="abs-ov" aria-label="Totale del mese: giornate lavorate e costo">
