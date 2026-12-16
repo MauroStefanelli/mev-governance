@@ -149,3 +149,55 @@ describe('links to a contract that no longer exists', () => {
     service.getContractOrphans.mockRejectedValue(new Error('500')); await open(); expect(screen.queryByRole('button', { name: 'Ripara i collegamenti…' })).not.toBeInTheDocument(); expect(screen.getByRole('heading', { name: 'Contratto Alpha' })).toBeInTheDocument();
   });
 });
+
+describe('«Nuovo contratto»: i lotti si scelgono, non si contano', () => {
+  const pdf = name => new File(['%PDF'], name, { type: 'application/pdf' });
+  const xlsx = name => new File(['x'], name);
+  const form = () => document.querySelector('form');
+  const lotBox = id => screen.getByRole('checkbox', { name: `Lotto ${id}` });
+  const lotSection = id => screen.getByRole('heading', { name: `Lotto ${id}` }).parentElement;
+  const openForm = async () => { await open(); fireEvent.click(screen.getByRole('button', { name: '+ Nuovo contratto' })); fireEvent.change(screen.getByLabelText('Nome del contratto'), { target: { value: 'Contratto Solo Lotto 2' } }); };
+  const submit = () => fireEvent.click(screen.getByRole('button', { name: 'Importa e salva contratto' }));
+  const upload = (label, file, scope = form()) => fireEvent.change(within(scope).getByLabelText(label), { target: { files: [file] } });
+  beforeEach(() => { service.importConfiguratoreContract.mockResolvedValue({ message: 'Contratto importato con successo', warnings: [] }); });
+
+  test('di partenza ci sono i lotti 1 e 2, come prima; si possono scegliere da 1 a 6', async () => {
+    await openForm(); ['1', '2', '3', '4', '5', '6'].forEach(id => expect(lotBox(id)).toBeInTheDocument()); expect(lotBox('1')).toBeChecked(); expect(lotBox('2')).toBeChecked(); ['3', '4', '5', '6'].forEach(id => expect(lotBox(id)).not.toBeChecked());
+    expect(screen.getAllByRole('heading', { name: /^Lotto \d$/ }).map(h => h.textContent)).toEqual(['Lotto 1', 'Lotto 2']);
+  });
+  test('IL CASO: un contratto con solo il Lotto 2 si carica, senza chiedere niente per il Lotto 1', async () => {
+    await openForm(); fireEvent.click(lotBox('1')); expect(screen.getAllByRole('heading', { name: /^Lotto \d$/ }).map(h => h.textContent)).toEqual(['Lotto 2']);
+    upload('Listino TOW / economico (opzionale)', xlsx('listino-lotto2.xlsx'), lotSection('2')); submit(); await waitFor(() => expect(service.importConfiguratoreContract).toHaveBeenCalledTimes(1));
+    const sent = service.importConfiguratoreContract.mock.calls[0][0]; expect(sent.lots.map(l => l.lotId)).toEqual(['2']); expect(sent.lots[0]).toMatchObject({ lotId: '2', name: 'Lotto 2', tow5Share: 65 }); expect(sent.lots[0].priceFile.name).toBe('listino-lotto2.xlsx'); expect(sent.name).toBe('Contratto Solo Lotto 2');
+    expect(screen.queryByText(/Lotto 1: carica il listino/)).toBeNull(); expect(await screen.findByRole('status')).toHaveTextContent('Contratto importato con successo');
+  });
+  test('con solo il capitolato (nessun listino) basta per il lotto scelto', async () => {
+    await openForm(); fireEvent.click(lotBox('1')); upload('Capitolato tecnico PDF', pdf('capitolato.pdf')); submit(); await waitFor(() => expect(service.importConfiguratoreContract).toHaveBeenCalledTimes(1)); expect(service.importConfiguratoreContract.mock.calls[0][0]).toMatchObject({ rulesFile: expect.objectContaining({ name: 'capitolato.pdf' }) }); expect(service.importConfiguratoreContract.mock.calls[0][0].lots.map(l => l.lotId)).toEqual(['2']);
+  });
+  test('lotti non consecutivi (1 e 3) e in ordine: i file e i nomi vanno al lotto giusto', async () => {
+    await openForm(); fireEvent.click(lotBox('2')); fireEvent.click(lotBox('3')); expect(screen.getAllByRole('heading', { name: /^Lotto \d$/ }).map(h => h.textContent)).toEqual(['Lotto 1', 'Lotto 3']);
+    fireEvent.change(within(lotSection('3')).getByLabelText('Nome del Lotto'), { target: { value: 'Servizi' } }); upload('Listino TOW / economico (opzionale)', xlsx('l1.xlsx'), lotSection('1')); upload('Listino TOW / economico (opzionale)', xlsx('l3.xlsx'), lotSection('3')); upload('Catalogo software PDF', pdf('cat3.pdf'), lotSection('3'));
+    fireEvent.change(within(lotSection('3')).getByLabelText('TOW .5 %'), { target: { value: '40' } }); submit(); await waitFor(() => expect(service.importConfiguratoreContract).toHaveBeenCalledTimes(1));
+    const lots = service.importConfiguratoreContract.mock.calls[0][0].lots; expect(lots.map(l => [l.lotId, l.name, l.priceFile.name, l.tow5Share])).toEqual([['1', 'Lotto 1', 'l1.xlsx', 65], ['3', 'Servizi', 'l3.xlsx', 40]]); expect(lots[1].catalogFile.name).toBe('cat3.pdf'); expect(lots[0].catalogFile).toBeNull();
+  });
+  test('i lotti vanno sempre in ordine di numero, anche se spuntati alla rovescia', async () => {
+    await openForm(); fireEvent.click(lotBox('1')); fireEvent.click(lotBox('2')); fireEvent.click(lotBox('5')); fireEvent.click(lotBox('3')); expect(screen.getAllByRole('heading', { name: /^Lotto \d$/ }).map(h => h.textContent)).toEqual(['Lotto 3', 'Lotto 5']);
+  });
+  test('l\'errore nomina il lotto che manca davvero: con i lotti 2 e 3 e un solo listino, dice «Lotto 3» (e non «Lotto 1»)', async () => {
+    await openForm(); fireEvent.click(lotBox('1')); fireEvent.click(lotBox('3')); upload('Listino TOW / economico (opzionale)', xlsx('l2.xlsx'), lotSection('2')); submit();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Lotto 3: carica il listino TOW oppure un capitolato da cui estrarre i prezzi.'); expect(screen.queryByText(/Lotto 1: carica/)).toBeNull(); expect(service.importConfiguratoreContract).not.toHaveBeenCalled();
+  });
+  test('senza il listino di un lotto scelto, e senza capitolato, non parte niente (regola di sempre)', async () => {
+    await openForm(); submit(); expect(await screen.findByRole('alert')).toHaveTextContent('Lotto 1: carica il listino TOW'); expect(service.importConfiguratoreContract).not.toHaveBeenCalled();
+  });
+  test('senza nessun lotto scelto lo dice e non invia niente', async () => {
+    await openForm(); fireEvent.click(lotBox('1')); fireEvent.click(lotBox('2')); expect(screen.getByText(/Nessun lotto scelto/)).toBeInTheDocument(); upload('Capitolato tecnico PDF', pdf('capitolato.pdf')); submit(); expect(await screen.findByText(/Scegli almeno un lotto: spunta/)).toBeInTheDocument(); expect(service.importConfiguratoreContract).not.toHaveBeenCalled();
+  });
+  test('un lotto tolto non si porta dietro i file caricati prima', async () => {
+    await openForm(); upload('Listino TOW / economico (opzionale)', xlsx('l1.xlsx'), lotSection('1')); upload('Listino TOW / economico (opzionale)', xlsx('l2.xlsx'), lotSection('2')); fireEvent.click(lotBox('1')); upload('Capitolato tecnico PDF', pdf('c.pdf')); submit();
+    await waitFor(() => expect(service.importConfiguratoreContract).toHaveBeenCalledTimes(1)); expect(service.importConfiguratoreContract.mock.calls[0][0].lots.map(l => [l.lotId, l.priceFile?.name])).toEqual([['2', 'l2.xlsx']]);
+  });
+  test('dopo l\'importazione il form torna ai lotti di partenza (1 e 2)', async () => {
+    await openForm(); fireEvent.click(lotBox('1')); fireEvent.click(lotBox('4')); upload('Capitolato tecnico PDF', pdf('c.pdf')); submit(); await screen.findByRole('status'); fireEvent.click(screen.getByRole('button', { name: '+ Nuovo contratto' })); expect(lotBox('1')).toBeChecked(); expect(lotBox('2')).toBeChecked(); expect(lotBox('4')).not.toBeChecked();
+  });
+});

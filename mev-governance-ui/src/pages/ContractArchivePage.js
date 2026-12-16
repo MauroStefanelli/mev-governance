@@ -277,6 +277,11 @@ function LotDataModal({ modal, onClose, onSaveTowImpact }) {
   );
 }
 
+// Lotti tra cui scegliere nel form «Nuovo contratto»: dal 1 al 6. Di partenza i primi due, come prima.
+const LOT_CHOICES = ['1', '2', '3', '4', '5', '6'];
+const DEFAULT_LOT_IDS = ['1', '2'];
+const sortedLotIds = ids => LOT_CHOICES.filter(id => (ids || []).includes(id));
+
 // ── Pagina Sintesi Contratto ───────────────────────────────────────────────
 function ContractSummaryView({ contract, lotId, onLotChange, onBack }) {
   const summary = CONTRACT_SUMMARIES[contract.contractId];
@@ -509,7 +514,8 @@ export default function ContractArchivePage({ ambienti = [], allUsers = [] }) {
   const [showForm, setShowForm]       = useState(false);
   const [ncName, setNcName]           = useState('');
   const [ncRulesFile, setNcRules]     = useState(null);
-  const [ncLots, setNcLots]           = useState(2);
+  // I lotti che il contratto ha davvero (un contratto puo' avere solo il Lotto 2, o i lotti 1 e 3): si spuntano, non si contano
+  const [ncLotIds, setNcLotIds]       = useState(DEFAULT_LOT_IDS);
   const [ncLotNames, setNcLotNames]   = useState({});
   const [ncLotFiles, setNcLotFiles]   = useState({});
   const [ncLotShares, setNcLotShares] = useState({});
@@ -735,9 +741,9 @@ export default function ContractArchivePage({ ambienti = [], allUsers = [] }) {
 
   const handleImport = async (e) => {
     e.preventDefault();
-    const count = Math.max(1, Math.min(6, ncLots));
-    for (let i = 1; i <= count; i++) {
-      const id = String(i);
+    const ids = sortedLotIds(ncLotIds);
+    if (!ids.length) { setMsg({ type: 'error', text: 'Scegli almeno un lotto: spunta quelli che il contratto ha davvero.' }); return; }
+    for (const id of ids) {
       if (!ncLotFiles[id]?.priceFile && !ncRulesFile) {
         setMsg({ type: 'error', text: 'Lotto ' + id + ': carica il listino TOW oppure un capitolato da cui estrarre i prezzi.' });
         return;
@@ -747,19 +753,19 @@ export default function ContractArchivePage({ ambienti = [], allUsers = [] }) {
     setMsg({ type: '', text: '' });
     try {
       const contractId = 'contract-' + Date.now();
-      const lots = Array.from({ length: count }, (_, i) => ({
-        lotId: String(i + 1),
-        name: (ncLotNames[String(i + 1)] || 'Lotto ' + String(i + 1)).trim(),
-        tow5Share: ncLotShares[String(i + 1)] ?? 65,
-        catalogFile: ncLotFiles[String(i + 1)]?.catalogFile || null,
-        priceFile: ncLotFiles[String(i + 1)]?.priceFile,
+      const lots = ids.map(id => ({
+        lotId: id,
+        name: (ncLotNames[id] || 'Lotto ' + id).trim(),
+        tow5Share: ncLotShares[id] ?? 65,
+        catalogFile: ncLotFiles[id]?.catalogFile || null,
+        priceFile: ncLotFiles[id]?.priceFile,
       }));
       const result = await importConfiguratoreContract({
         contractId, name: ncName.trim(), rulesFile: ncRulesFile || null, lots,
       });
       const warnings = result.warnings?.length ? ' Avvisi: ' + result.warnings.join('; ') : '';
       setMsg({ type: warnings ? 'error' : 'ok', text: result.message + warnings });
-      setNcName(''); setNcLots(2); setNcLotNames({}); setNcLotFiles({}); setNcLotShares({}); setNcRules(null);
+      setNcName(''); setNcLotIds(DEFAULT_LOT_IDS); setNcLotNames({}); setNcLotFiles({}); setNcLotShares({}); setNcRules(null);
       setShowForm(false);
       await loadContracts();
     } catch (e) {
@@ -805,7 +811,7 @@ export default function ContractArchivePage({ ambienti = [], allUsers = [] }) {
   }
 
   // ── View: LISTA CONTRATTI ─────────────────────────────────────────────────
-  const lotCount = Math.max(1, Math.min(6, ncLots));
+  const formLotIds = sortedLotIds(ncLotIds);
 
   return (
     <>
@@ -951,17 +957,24 @@ export default function ContractArchivePage({ ambienti = [], allUsers = [] }) {
                 <input type="file" accept=".pdf,application/pdf"
                   onChange={e => setNcRules(e.target.files[0] || null)} style={S.inputStyle} />
               </label>
-              <label style={S.labelStyle}>
-                Numero di Lotti
-                <input type="number" required min={1} max={6} value={ncLots}
-                  onChange={e => setNcLots(Math.max(1, Math.min(6, parseInt(e.target.value) || 1)))}
-                  style={S.inputStyle} />
-              </label>
+              <fieldset style={{ ...S.labelStyle, border: 0, margin: 0, padding: 0, minWidth: 0 }}>
+                <legend style={{ padding: 0, marginBottom: 6 }}>Lotti del contratto</legend>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px' }}>
+                  {LOT_CHOICES.map(id => (
+                    <label key={id} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontWeight: 600, fontSize: 13, cursor: 'pointer' }}>
+                      <input type="checkbox" checked={ncLotIds.includes(id)} onChange={() => setNcLotIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]))} style={{ margin: 0 }} />
+                      Lotto {id}
+                    </label>
+                  ))}
+                </div>
+                <span style={{ fontSize: 11, color: '#52657d', fontWeight: 400, marginTop: 4 }}>Spunta solo i lotti che il contratto ha davvero: i file si chiedono solo per questi.</span>
+              </fieldset>
             </div>
 
             {/* Lotti */}
             <div>
-              {Array.from({ length: lotCount }, (_, i) => String(i + 1)).map(id => (
+              {formLotIds.length === 0 && <p role="alert" style={{ ...S.muted, margin: '8px 0' }}>Nessun lotto scelto: spunta almeno un lotto qui sopra.</p>}
+              {formLotIds.map(id => (
                 <div key={id} style={S.lotSection}>
                   <h3 style={{ margin: '0 0 10px', color: '#172b4d', fontSize: 14, fontWeight: 700 }}>Lotto {id}</h3>
                   <div style={S.lotGrid}>
