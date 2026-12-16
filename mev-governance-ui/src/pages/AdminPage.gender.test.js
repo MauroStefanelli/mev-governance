@@ -39,3 +39,19 @@ describe('Genere in Gestione Utenti', () => {
     await waitFor(() => expect(service.updateUser).toHaveBeenCalledWith(7, expect.objectContaining({ gender: '' })));
   });
 });
+
+describe('il ruolo «SuperAdmin» si offre solo a chi è SuperAdmin (il server lo rifiuta comunque agli Admin)', () => {
+  const adminUsers = [...users, { id: 9, username: 'capo', fullName: 'Capo Super', email: 'c@x.it', role: 'SuperAdmin', roles: [], isActive: true, gender: null, theme: 'light' }];
+  const roleOptions = select => [...select.querySelectorAll('option')].map(o => o.value);
+  const showAs = async (currentRole) => { service.getUsers.mockResolvedValue(adminUsers); render(<AdminPage currentRole={currentRole} currentUserId={1} onThemeChange={() => {}} />); await screen.findByText('Annamaria Rossi'); };
+  test('un Admin non vede «SuperAdmin» nel modulo «Nuovo Utente» né nel menu del ruolo di un utente normale', async () => {
+    await showAs('Admin'); expect(roleOptions(document.getElementById('new-role') || document.querySelector('form select'))).not.toContain('SuperAdmin');
+    const row = screen.getByText('Annamaria Rossi').closest('tr'); expect(roleOptions(within(row).getAllByRole('combobox')[0])).not.toContain('SuperAdmin'); expect(roleOptions(within(row).getAllByRole('combobox')[0])).toContain('Admin');
+  });
+  test('il SuperAdmin lo vede in entrambi i menu', async () => {
+    await showAs('SuperAdmin'); expect(roleOptions(document.querySelector('form select'))).toContain('SuperAdmin'); const row = screen.getByText('Annamaria Rossi').closest('tr'); expect(roleOptions(within(row).getAllByRole('combobox')[0])).toContain('SuperAdmin');
+  });
+  test('se nell\'elenco c\'è comunque un SuperAdmin (non dovrebbe: il server lo toglie agli Admin) il suo menu mostra il suo ruolo invece di una scelta vuota', async () => {
+    await showAs('Admin'); const row = screen.getByText('Capo Super').closest('tr'); const select = within(row).getAllByRole('combobox')[0]; expect(roleOptions(select)).toContain('SuperAdmin'); expect(select).toHaveValue('SuperAdmin');
+  });
+});

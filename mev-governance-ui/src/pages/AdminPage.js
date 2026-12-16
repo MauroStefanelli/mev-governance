@@ -482,7 +482,7 @@ function AdminPage({ currentRole, currentUserId, onThemeChange }) {
               <option value="Admin">Admin</option>
               <option value="Client">Client</option>
               <option value="Developer">Developer</option>
-              <option value="SuperAdmin">SuperAdmin</option>
+              {currentRole === "SuperAdmin" && <option value="SuperAdmin">SuperAdmin</option>}
             </select>
           </div>
           <div>
@@ -539,7 +539,7 @@ function AdminPage({ currentRole, currentUserId, onThemeChange }) {
                   <option value="Editor">Editor</option>
                   <option value="Admin">Admin</option>
                   <option value="Client">Client</option>
-                  <option value="SuperAdmin">SuperAdmin</option>
+                  {(currentRole === "SuperAdmin" || u.role === "SuperAdmin") && <option value="SuperAdmin">SuperAdmin</option>}
                   <option value="Developer">Developer</option>
                   <option value="Bid Manager">Bid Manager</option>
                 </select>

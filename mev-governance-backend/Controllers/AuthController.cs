@@ -82,8 +82,8 @@ public class AuthController : ControllerBase
             username = user.Username,
             fullName = user.FullName,
             gender = user.Gender,
-            role = roles.FirstOrDefault() ?? "",
-            roles,
+            role = ContractUsers.TopRole(roles),
+            roles = ContractUsers.ByPower(roles),
             ambienti,
             ambienteId = defaultAmbienteId,
             theme = userTheme
@@ -122,7 +122,7 @@ public class AuthController : ControllerBase
 
         var newToken = GenerateToken(user, request.AmbienteId, GetUserRoles(user.Id));
         var roles = ContractRoles.ForUser(_db, user, request.AmbienteId);
-        return Ok(new { token = newToken, ambienteId = request.AmbienteId, roles, role = roles.FirstOrDefault() ?? "" });
+        return Ok(new { token = newToken, ambienteId = request.AmbienteId, roles = ContractUsers.ByPower(roles), role = ContractUsers.TopRole(roles) });
     }
 
     // Helper: restituisce gli ambienti visibili all'utente
@@ -188,7 +188,7 @@ public class AuthController : ControllerBase
         {
             token = newJwt,
             refreshToken = newRefresh,
-            roles = effectiveRoles, role = effectiveRoles.FirstOrDefault() ?? "", ambienteId = currentAmbienteId
+            roles = ContractUsers.ByPower(effectiveRoles), role = ContractUsers.TopRole(effectiveRoles), ambienteId = currentAmbienteId
         });
     }
 
@@ -223,6 +223,12 @@ public class AuthController : ControllerBase
         return Ok(new { message = "Logout registrato" });
     }
 
+    // Il contratto attivo (dal token) e se chi guarda e' SuperAdmin: da qui dipende quali utenti si vedono e si gestiscono.
+    int ActiveAmbienteId => int.TryParse(User.FindFirst("ambienteId")?.Value, out var id) ? id : 0;
+    bool ViewerIsSuperAdmin => User.IsInRole("SuperAdmin");
+    // Un Admin vede e gestisce solo gli utenti del suo contratto (e mai i SuperAdmin); il SuperAdmin tutti. Un utente fuori dal perimetro per lui «non esiste» (404, come se non ci fosse).
+    AppUser? Manageable(int id) => ContractUsers.Visible(_db, ViewerIsSuperAdmin, ActiveAmbienteId).FirstOrDefault(u => u.Id == id);
+
     // ============================================================
     // GET USERS (pagina Utenti ✅)
     // ============================================================
@@ -233,7 +239,8 @@ public class AuthController : ControllerBase
         if (!User.IsInRole("Admin") && !User.IsInRole("SuperAdmin"))
             return Forbid();
 
-        var users = _db.Users
+        var users = ContractUsers.Visible(_db, ViewerIsSuperAdmin, ActiveAmbienteId)
+            .OrderBy(u => u.Username)
             .Select(u => new
             {
                 u.Id,
@@ -272,7 +279,8 @@ public class AuthController : ControllerBase
             var conn = _db.Database.GetDbConnection();
             if (conn.State != System.Data.ConnectionState.Open) conn.Open();
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = $"SELECT \"Id\", \"Theme\" FROM \"{sch}\".\"Users\"";
+            cmd.CommandText = $"SELECT \"Id\", \"Theme\" FROM \"{sch}\".\"Users\" WHERE \"Id\" = ANY(@ids)";
+            var pids = cmd.CreateParameter(); pids.ParameterName = "@ids"; pids.Value = users.Select(x => x.Id).ToArray(); cmd.Parameters.Add(pids);
             using var reader = cmd.ExecuteReader();
             while (reader.Read())
             {
@@ -314,7 +322,7 @@ public class AuthController : ControllerBase
         if (!User.IsInRole("Admin") && !User.IsInRole("SuperAdmin"))
             return Forbid();
 
-        var user = _db.Users.FirstOrDefault(u => u.Id == id);
+        var user = Manageable(id);
 
         if (user == null)
             return NotFound("Utente non trovato");
@@ -339,9 +347,10 @@ public class AuthController : ControllerBase
         if (!validRoles.Contains(request.Role))
             return BadRequest("Ruolo non valido. Valori accettati: SuperAdmin, Admin, Editor, Client, Developer, Bid Manager");
 
-        var user = _db.Users.FirstOrDefault(u => u.Id == id);
+        var user = Manageable(id);
         if (user == null)
             return NotFound("Utente non trovato");
+        if (request.Role == "SuperAdmin" && !ViewerIsSuperAdmin) return StatusCode(403, "Il ruolo SuperAdmin può darlo solo un SuperAdmin.");
 
         user.Role = request.Role;
         _db.SaveChanges();
@@ -359,7 +368,7 @@ public class AuthController : ControllerBase
         if (!User.IsInRole("Admin") && !User.IsInRole("SuperAdmin"))
             return Forbid();
 
-        var user = _db.Users.FirstOrDefault(u => u.Id == id);
+        var user = Manageable(id);
         if (user == null)
             return NotFound("Utente non trovato");
 
@@ -377,9 +386,10 @@ public class AuthController : ControllerBase
         if (!User.IsInRole("Admin") && !User.IsInRole("SuperAdmin"))
             return Forbid();
 
-        var user = _db.Users.FirstOrDefault(u => u.Id == id);
+        var user = Manageable(id);
         if (user == null)
             return NotFound("Utente non trovato");
+        if (!ViewerIsSuperAdmin && (request.Roles ?? new List<string>()).Contains("SuperAdmin")) return StatusCode(403, "Il ruolo SuperAdmin può darlo solo un SuperAdmin.");
 
         var validRoles = new[] { "Admin", "Editor", "SuperAdmin", "Client", "Developer", "Bid Manager" };
         var clean = (request.Roles ?? new List<string>())
@@ -414,6 +424,9 @@ public class AuthController : ControllerBase
 
         if (_db.Users.Any(u => u.Username == request.Username))
             return BadRequest("Username già esistente");
+        if (request.Role == "SuperAdmin" && !ViewerIsSuperAdmin) return StatusCode(403, "Il ruolo SuperAdmin può darlo solo un SuperAdmin.");
+        // Un Admin (non SuperAdmin) crea utenti per il SUO contratto: senza un contratto attivo non saprebbe dove metterlo (e non lo vedrebbe piu')
+        if (!ViewerIsSuperAdmin && !_db.Ambienti.Any(a => a.Id == ActiveAmbienteId && a.IsActive)) return BadRequest("Non c'è un contratto attivo a cui associare il nuovo utente: scegli un contratto e riprova.");
 
         var user = new AppUser
         {
@@ -427,8 +440,13 @@ public class AuthController : ControllerBase
             PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.Password)
         };
 
+        using var tx = _db.Database.BeginTransaction();
         _db.Users.Add(user);
         _db.SaveChanges();
+        // L'utente creato da un Admin appartiene subito al suo contratto, con il ruolo scelto: cosi' lo vede e lo gestisce. (Il SuperAdmin lo associa dove vuole.)
+        if (!ViewerIsSuperAdmin && ContractRoles.Allowed.Contains(request.Role ?? ""))
+            _db.UserAmbienti.Add(new UserAmbiente { UserId = user.Id, AmbienteId = ActiveAmbienteId, Ruolo = ContractRoles.Store(new[] { request.Role! }) });
+        _db.SaveChanges(); tx.Commit();
 
         return Ok(new
         {
@@ -445,7 +463,7 @@ public class AuthController : ControllerBase
         if (!User.IsInRole("Admin") && !User.IsInRole("SuperAdmin"))
             return Forbid();
 
-        var user = _db.Users.FirstOrDefault(u => u.Id == id);
+        var user = Manageable(id);
         if (user == null) return NotFound("Utente non trovato");
 
         if (!string.IsNullOrWhiteSpace(request.Username) && request.Username != user.Username)
@@ -474,7 +492,7 @@ public class AuthController : ControllerBase
     {
         if (!User.IsInRole("Admin") && !User.IsInRole("SuperAdmin"))
             return Forbid();
-        var user = _db.Users.FirstOrDefault(u => u.Id == id);
+        var user = Manageable(id);
         if (user == null) return NotFound("Utente non trovato");
         user.IsActive = !user.IsActive;
         _db.SaveChanges();
@@ -488,7 +506,7 @@ public class AuthController : ControllerBase
     {
         if (!User.IsInRole("Admin") && !User.IsInRole("SuperAdmin"))
             return Forbid();
-        var user = _db.Users.FirstOrDefault(u => u.Id == id);
+        var user = Manageable(id);
         if (user == null) return NotFound("Utente non trovato");
         user.SendEmail = !user.SendEmail;
         _db.SaveChanges();
@@ -531,7 +549,7 @@ public class AuthController : ControllerBase
     {
         if (!User.IsInRole("Admin") && !User.IsInRole("SuperAdmin"))
             return Forbid();
-        var user = _db.Users.FirstOrDefault(u => u.Id == id);
+        var user = Manageable(id);
         if (user == null) return NotFound("Utente non trovato");
         user.AiKeyEnabled = !user.AiKeyEnabled;
         _db.SaveChanges();
@@ -572,7 +590,7 @@ public class AuthController : ControllerBase
         if (!User.IsInRole("Admin") && !User.IsInRole("SuperAdmin"))
             return Forbid();
 
-        var user = await _db.Users.FindAsync(id);
+        var user = Manageable(id);
         if (user == null) return NotFound();
 
         if (string.IsNullOrWhiteSpace(req.NewPassword) || req.NewPassword.Length < 4)
@@ -732,6 +750,7 @@ public class AuthController : ControllerBase
         if (!User.IsInRole("Admin") && !User.IsInRole("SuperAdmin"))
             return Forbid();
 
+        if (Manageable(id) == null) return NotFound("Utente non trovato");
         var logs = _db.UserAccessLogs
             .Where(l => l.UserId == id)
             .OrderByDescending(l => l.LoginAt)

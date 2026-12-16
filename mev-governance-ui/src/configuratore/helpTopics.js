@@ -102,7 +102,7 @@ export const HELP = {
   gare: T('Risposte di Gara', 'Gestisci le gare: carichi i documenti, analizzi il capitolato e prepari la risposta per lotto.',
     ['Apri una gara dall’elenco o creane una con «Nuova Gara».', 'Scegli il lotto e carica il capitolato con «Carica e analizza capitolato PDF».', 'Quando l’analisi è pronta usa «Genera bozza di risposta per il lotto» e lavora nelle schede della preparazione.', 'Per ogni documento da produrre imposta responsabile, stato e scadenza.'],
     { tip: 'Un documento non può essere «Approvato» finché non ha un allegato. «Rianalizza capitolato» sostituisce l’analisi esistente.', chapter: 'Aprire una gara' }),
-  admin: T('Gestione Utenti e Funzioni', 'Utenti, ruoli e quali pagine vede ogni ruolo. Lo vedono Admin e SuperAdmin.',
+  admin: T('Gestione Utenti e Funzioni', 'Utenti, ruoli e pagine di ogni ruolo. L’Admin vede solo gli utenti del suo contratto; il SuperAdmin tutti.',
     ['In «Utenti e Ruoli» crea un utente con «Nuovo Utente» e assegna il ruolo.', 'Cambia il ruolo dal menu della riga: il cambio vale subito, senza conferma.', 'In «Funzioni e Permessi App» spunta «Vista» e «Modifica» per ogni coppia pagina e ruolo, poi «Salva permessi».', 'Per un utente Client usa «Permessi» per scegliere pagine e contratti visibili.'],
     { tip: '«Elimina» un utente non si annulla. Il «Reset MEV + ConsumoTow» non è più qui: si trova in «Configurazione App» › «Impostazioni Applicazione».', chapter: 'Utenti e ruoli' }),
   dbconfig: T('Configurazione app e database', 'Le impostazioni dell’applicazione e della connessione al database. Lo vedono Admin e SuperAdmin.',

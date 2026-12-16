@@ -16,7 +16,7 @@ public static class UserGenderRegression
     public static async Task Run(AppDbContext db, IConfiguration config, Action<bool, string> check)
     {
         AuthController As(string role, int? userId = null) => new(db, config) { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(ClaimTypes.Role, role), new Claim(ClaimTypes.NameIdentifier, (userId ?? 1).ToString()), new Claim(ClaimTypes.Name, role.ToLower()) }, "test")) } } };
-        var admin = As("Admin");
+        var admin = As("SuperAdmin");   // qui si prova il genere, non il perimetro dei contratti: chi gestisce tutti gli utenti è il SuperAdmin
         AppUser Fresh(string name, string? gender = null) { var u = new AppUser { Username = name, FullName = name, Email = name + "@x.it", Role = "Editor", PasswordHash = "x", IsActive = true, Gender = gender }; db.Users.Add(u); db.SaveChanges(); return u; }
 
         // ---- creare un utente con il genere ----
