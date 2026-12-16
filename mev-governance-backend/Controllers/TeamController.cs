@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using MevGovernanceBackend.Data;
 using MevGovernanceBackend.Models;
+using MevGovernanceBackend.Services;
 
 namespace MevGovernanceBackend.Controllers;
 
@@ -84,6 +85,7 @@ public class TeamController : BaseController
         var item = _db.TeamMembers.FirstOrDefault(t => t.Id == id && t.AmbienteId == ambienteId);
         if (item == null) return NotFound();
         _db.TeamAbsences.RemoveRange(_db.TeamAbsences.Where(a => a.AmbienteId == ambienteId && a.TeamMemberId == id));   // le sue ferie non restano orfane
+        _db.TeamEfforts.RemoveRange(_db.TeamEfforts.Where(e => e.AmbienteId == ambienteId && e.TeamMemberId == id));      // e le sue giornate
         _db.TeamMembers.Remove(item);
         _db.SaveChanges();
         return NoContent();
@@ -113,10 +115,52 @@ public class TeamController : BaseController
         var gone = existing.Where(m => !kept.Contains(m.Id)).ToList();
         var goneIds = gone.Select(m => m.Id).ToList();
         _db.TeamAbsences.RemoveRange(_db.TeamAbsences.Where(a => a.AmbienteId == ambienteId && goneIds.Contains(a.TeamMemberId)));
+        _db.TeamEfforts.RemoveRange(_db.TeamEfforts.Where(e => e.AmbienteId == ambienteId && goneIds.Contains(e.TeamMemberId)));
         _db.TeamMembers.RemoveRange(gone);
 
         _db.SaveChanges();
         return Ok(new { imported = rows.Count, kept = kept.Count, removed = gone.Count });
+    }
+
+    // ── POST /api/team/import-cost ────────────────────────────────────────────
+    // Foglio «Costo Team»: risorse (ambito, grade, COR, e-mail) e giornate impegnate per mese. NON toglie nessuno: chi c'e' si aggiorna, chi manca si aggiunge.
+    // Le giornate del file sostituiscono quelle gia' salvate degli stessi mesi per le risorse del file; i mesi che il file non ha restano come sono.
+    public record CostImportRequest(List<CostRow>? Rows);
+
+    [HttpPost("import-cost")]
+    [Authorize(Policy = "AdminOrSuper")]
+    public IActionResult ImportCost([FromBody] CostImportRequest request)
+    {
+        var ambienteId = GetAmbienteId();
+        var rows = request?.Rows ?? new List<CostRow>();
+        if (rows.Count == 0) return BadRequest(new { message = "Il file non contiene nessuna risorsa." });
+        var existing = _db.TeamMembers.Where(t => t.AmbienteId == ambienteId).ToList();
+        var plan = Services.TeamCostImport.Plan(rows, existing, ambienteId);
+        using var tx = _db.Database.BeginTransaction();
+        foreach (var (member, _, isNew, _) in plan.Members.Where(m => m.IsNew).DistinctBy(m => m.Member)) if (member.Id == 0) _db.TeamMembers.Add(member);
+        _db.SaveChanges();   // gli Id delle risorse nuove servono alle giornate
+        var members = plan.Efforts.Select(e => e.Member.Id).Distinct().ToList();
+        var saved = _db.TeamEfforts.Where(e => e.AmbienteId == ambienteId && members.Contains(e.TeamMemberId)).ToList();
+        foreach (var (member, month, days) in plan.Efforts)
+        {
+            var current = saved.FirstOrDefault(e => e.TeamMemberId == member.Id && e.Month == month);
+            if (days == 0) { if (current != null) { _db.TeamEfforts.Remove(current); plan.EffortsRemoved++; } continue; }
+            if (current == null) { _db.TeamEfforts.Add(new TeamEffort { AmbienteId = ambienteId, TeamMemberId = member.Id, Month = month, Days = days }); plan.EffortsAdded++; }
+            else if (current.Days != days) { current.Days = days; plan.EffortsUpdated++; }
+        }
+        _db.SaveChanges(); tx.Commit();
+        return Ok(new { created = plan.Created, updated = plan.Updated, effortsAdded = plan.EffortsAdded, effortsUpdated = plan.EffortsUpdated, effortsRemoved = plan.EffortsRemoved, warnings = plan.Warnings });
+    }
+
+    // ── GET /api/team/efforts?from=2026-01&to=2026-12 ─────────────────────────
+    // Le giornate per mese di ogni risorsa. Solo Admin e SuperAdmin (come l'anagrafica con i costi).
+    [HttpGet("efforts")]
+    [Authorize(Policy = "AdminOrSuper")]
+    public IActionResult GetEfforts()
+    {
+        var ambienteId = GetAmbienteId();
+        var items = _db.TeamEfforts.Where(e => e.AmbienteId == ambienteId).OrderBy(e => e.TeamMemberId).ThenBy(e => e.Month).ToList();
+        return Ok(items.Select(e => new { memberId = e.TeamMemberId, month = e.Month.ToString("yyyy-MM"), days = e.Days }));
     }
 
     // ── Accesso all'app per un membro del Team ───────────────────────────────

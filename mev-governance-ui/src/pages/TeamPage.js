@@ -1,12 +1,14 @@
 import React, { useEffect, useState, useCallback } from "react";
 import { fmtItIT } from '../utils';
 import * as XLSX from "xlsx";
-import { readTeamTable, readWorkbook, TEAM_TABLE } from "../team/teamImport";
+import { readTeamTable, readWorkbook, listTables, TEAM_TABLE } from "../team/teamImport";
+import { readCostSheet, detectKind, COST_SHEET } from "../team/teamCostImport";
 import ColumnFilter from "../team/ColumnFilter";
 import { TABLE_COLUMNS, FILTER_COLUMNS, cellText, filterRows, hasFilters, optionsFor, nextSort, sortRows, downloadTeamExcel } from "../team/teamTable";
+import { EffortSummary, MemberEfforts } from "../team/EffortSummary";
 import AbsencesPanel from "../team/AbsencesPanel";
 import TeamAccessSection from "../team/TeamAccessSection";
-import { getTeam, createTeamMember, updateTeamMember, deleteTeamMember, importTeam } from "../services/mevService";
+import { getTeam, createTeamMember, updateTeamMember, deleteTeamMember, importTeam, importTeamCost, getTeamEfforts } from "../services/mevService";
 import HelpHint from "../configuratore/HelpHint";
 import { HELP } from "../configuratore/helpTopics";
 
@@ -117,7 +119,7 @@ function DetailData({ extra, onChange }) {
 }
 
 // ── Modale add/edit ────────────────────────────────────────────────────────────
-function MemberModal({ initial, onClose, onSave, onDelete, canGrantAccess, onUnauthorized, onCreatedAndOpen }) {
+function MemberModal({ initial, onClose, onSave, onDelete, canGrantAccess, onUnauthorized, onCreatedAndOpen, efforts }) {
   const [form, setForm] = useState(() => initial ? {
     ...EMPTY_FORM, ...initial,
     adrc: initial.adrc != null ? String(Number(initial.adrc).toFixed(2)).replace(".", ",") : "",
@@ -194,6 +196,7 @@ function MemberModal({ initial, onClose, onSave, onDelete, canGrantAccess, onUna
         <div style={{ display: "flex", flexWrap: "wrap", gap: "12px" }}>
           {ALL_FORM_COLS.map(col => <Field key={col.key} col={col} />)}
         </div>
+        {initial && <MemberEfforts member={initial} efforts={efforts} />}
         <DetailData extra={form.extra} onChange={(key, value) => setForm(p => ({ ...p, extra: { ...(p.extra || {}), [key]: value } }))} />
         {canGrantAccess && <TeamAccessSection member={initial ? { id: initial.id, email: initial.email } : null} onUnauthorized={onUnauthorized} />}
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", marginTop: "24px", paddingTop: "20px", borderTop: "1px solid #f1f5f9" }}>
@@ -294,6 +297,8 @@ export default function TeamPage({ onUnauthorized, ambienteId, role, roles }) {
   const [confirmDelete, setConfirmDelete] = useState(null);
   const [importing, setImporting]     = useState(false);
   const [importResult, setImportResult] = useState(null);
+  const [importNotes, setImportNotes] = useState([]);     // avvisi dell'ultimo import (celle in errore, righe saltate...)
+  const [efforts, setEfforts] = useState([]);             // giornate per risorsa e mese (dal foglio «Costo Team»)
   // Le risorse destaffate (con una «Data Uscita» già passata) si mostrano o si nascondono con il tasto nella barra; la scelta resta per la prossima volta
   const [showDestaffati, setShowDestaffatiState] = useState(() => localStorage.getItem("team_showDestaffati") === "1");
   const setShowDestaffati = (fn) => setShowDestaffatiState(prev => { const next = typeof fn === "function" ? fn(prev) : fn; localStorage.setItem("team_showDestaffati", next ? "1" : "0"); return next; });
@@ -313,7 +318,13 @@ export default function TeamPage({ onUnauthorized, ambienteId, role, roles }) {
     catch (e) { if (e.message === "401") onUnauthorized?.(); }
     finally { setLoading(false); }
   }, [ambienteId]); // eslint-disable-line
+  // Le giornate per mese: solo Admin e SuperAdmin le ricevono. Un errore qui non blocca la pagina.
+  const loadEfforts = useCallback(async () => {
+    if (!isTeamAdmin) { setEfforts([]); return; }
+    try { setEfforts(await getTeamEfforts()); } catch (e) { if (e.message === "401") onUnauthorized?.(); setEfforts([]); }
+  }, [ambienteId, isTeamAdmin]); // eslint-disable-line
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { loadEfforts(); }, [loadEfforts]);
 
   // ── Filtro e split ─────────────────────────────────────────────────────────
   const q = search.trim().toLowerCase();
@@ -352,26 +363,52 @@ export default function TeamPage({ onUnauthorized, ambienteId, role, roles }) {
 
   // Import: si legge SOLO la tabella Excel «TEAM_LAVORO» e se ne importano tutte le colonne (le non note all'app restano in «Altri dati» della scheda).
   const handleExport = () => {
-    try { downloadTeamExcel(visibleRows, { filters, search, includeDestaffati: showDestaffati }); }
+    try { downloadTeamExcel(visibleRows, { filters, search, includeDestaffati: showDestaffati, efforts }); }
     catch (e) { alert(`Errore export: ${e.message}`); }
+  };
+
+  // Anagrafica: la tabella TEAM_LAVORO sostituisce l'elenco delle risorse
+  const importAnagrafica = async (wb) => {
+    const result = readTeamTable(wb, parseDate);
+    if (result.error) { alert(result.error); return; }
+    if (!result.rows.length) { alert(`La tabella «${TEAM_TABLE}» non ha nessuna riga con il nome della risorsa.`); return; }
+    if (result.badDates.length) {
+      const list = result.badDates.slice(0, 8).map(d => `• ${d.name}: «${d.header}» = «${d.text}»`).join("\n");
+      if (!window.confirm(`Alcune date non sono leggibili e resteranno vuote (se è una «Data Uscita», la risorsa risulterà attiva):\n${list}${result.badDates.length > 8 ? `\n…e altre ${result.badDates.length - 8}` : ""}\n\nImporto comunque?`)) return;
+    }
+    const saved = await importTeam(result.rows);
+    setImportResult(`Importati ${saved.imported} membri dalla tabella ${result.table.name} (${result.columns} colonne${result.skipped ? `, ${result.skipped} righe senza nome ignorate` : ""})`);
+    await load();
+  };
+
+  // Costo del team: il foglio «Costo Team» aggiorna risorse (ambito, grade, COR) e giornate per mese, senza togliere nessuno
+  const importCost = async (wb) => {
+    const result = readCostSheet(wb);
+    if (result.error) { alert(result.error); return; }
+    const saved = await importTeamCost(result.rows);
+    const notes = [...(result.warnings || []), ...(saved.warnings || [])];
+    setImportResult(`Costo Team: ${saved.created} nuove risorse, ${saved.updated} aggiornate, ${saved.effortsAdded + saved.effortsUpdated} mesi di giornate salvati (${result.months[0].slice(0, 7)} → ${result.months.at(-1).slice(0, 7)}), ${result.blocks.length} ambiti${notes.length ? ` · ${notes.length} avvisi` : ""}`);
+    if (notes.length) { setImportNotes(notes); }
+    await load(); await loadEfforts();
   };
 
   const handleImport = (e) => {
     const file = e.target.files?.[0]; if (!file) return;
-    e.target.value = ""; setImporting(true); setImportResult(null);
+    e.target.value = ""; setImporting(true); setImportResult(null); setImportNotes([]);
     const reader = new FileReader();
     reader.onload = async (ev) => {
       try {
-        const result = readTeamTable(readWorkbook(ev.target.result), parseDate);
-        if (result.error) { alert(result.error); return; }
-        if (!result.rows.length) { alert(`La tabella «${TEAM_TABLE}» non ha nessuna riga con il nome della risorsa.`); return; }
-        if (result.badDates.length) {
-          const list = result.badDates.slice(0, 8).map(d => `• ${d.name}: «${d.header}» = «${d.text}»`).join("\n");
-          if (!window.confirm(`Alcune date non sono leggibili e resteranno vuote (se è una «Data Uscita», la risorsa risulterà attiva):\n${list}${result.badDates.length > 8 ? `\n…e altre ${result.badDates.length - 8}` : ""}\n\nImporto comunque?`)) return;
+        const wb = readWorkbook(ev.target.result);
+        // Un solo tasto: dal contenuto del file capisce se e' l'anagrafica («TEAM_LAVORO») o il costo del team («Costo Team»)
+        const { kind } = detectKind(wb, listTables, TEAM_TABLE);
+        if (kind === "none") {
+          const found = listTables(wb).map(t => t.name).filter(Boolean);
+          alert(`Questo file non è uno dei due che so importare.\n\n• Anagrafica: nel file non c'è la tabella «${TEAM_TABLE}» (serve una tabella Excel con quel nome${found.length ? `; le tabelle presenti sono: ${found.join(", ")}` : "; il file non contiene nessuna tabella Excel"}).\n• Costo del team: serve un foglio chiamato «${COST_SHEET}».\n\nFogli presenti: ${(wb.SheetNames || []).join(", ") || "nessuno"}.`);
+          return;
         }
-        const saved = await importTeam(result.rows);
-        setImportResult(`Importati ${saved.imported} membri dalla tabella ${result.table.name} (${result.columns} colonne${result.skipped ? `, ${result.skipped} righe senza nome ignorate` : ""})`);
-        await load();
+        if (kind === "both" && !window.confirm(`Il file contiene sia la tabella ${TEAM_TABLE} sia il foglio «${COST_SHEET}».\n\nOK = importa il costo del team (aggiorna senza togliere nessuno)\nAnnulla = importa l'anagrafica ${TEAM_TABLE} (sostituisce l'elenco)`)) { await importAnagrafica(wb); return; }
+        if (kind === "team") { await importAnagrafica(wb); return; }
+        await importCost(wb);
       } catch (err) { alert(`Errore importazione: ${err.message}`); }
       finally { setImporting(false); }
     };
@@ -460,6 +497,14 @@ export default function TeamPage({ onUnauthorized, ambienteId, role, roles }) {
         </div>
       </div>
 
+      {importNotes.length > 0 && (
+        <div role="alert" style={{ background: "#fffbeb", border: "1px solid #fcd34d", borderRadius: 12, padding: "12px 16px", marginBottom: 16, fontSize: 13, color: "#92400e" }}>
+          <strong>Avvisi dell&apos;importazione ({importNotes.length})</strong>
+          <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>{importNotes.map((n, i) => <li key={i}>{n}</li>)}</ul>
+          <button type="button" onClick={() => setImportNotes([])} style={{ marginTop: 8, padding: "4px 12px", borderRadius: 8, border: "1px solid #fcd34d", background: "#fff", cursor: "pointer", fontSize: 12 }}>Chiudi gli avvisi</button>
+        </div>
+      )}
+
       {/* ── Tabella unica: attivi e (dopo «Mostra destaffati») destaffati ── */}
       <div style={{ background: "#fff", borderRadius: "16px", border: "1px solid #e2e8f0", overflow: "hidden", boxShadow: "0 2px 12px rgba(0,0,0,0.05)", marginBottom: "24px" }}>
         <div style={{ padding: "16px 20px", borderBottom: "1px solid #f1f5f9", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
@@ -474,10 +519,12 @@ export default function TeamPage({ onUnauthorized, ambienteId, role, roles }) {
         <TeamTable rows={visibleRows} allRows={inTable} sort={sort} filters={filters} onSort={key => setSort(prev => nextSort(prev, key))} onFilter={setFilter} onEdit={r => setModal({ mode: "edit", row: r })} isActive={isAttiva} />
       </div>
 
+      <EffortSummary members={visibleRows} efforts={efforts} />
+
       {/* ── Modale ── */}
       </div>}
 
-      {isTeamAdmin && modal && <MemberModal key={modal.mode + (modal.row?.id ?? "new")} initial={modal.mode === "edit" ? modal.row : null} onClose={() => setModal(null)} onSave={handleSave} canGrantAccess={isTeamAdmin} onUnauthorized={onUnauthorized} onCreatedAndOpen={created => setModal({ mode: "edit", row: created })} onDelete={modal.mode === "edit" ? (r) => { setModal(null); setConfirmDelete(r); } : null} />}
+      {isTeamAdmin && modal && <MemberModal key={modal.mode + (modal.row?.id ?? "new")} initial={modal.mode === "edit" ? modal.row : null} onClose={() => setModal(null)} onSave={handleSave} canGrantAccess={isTeamAdmin} onUnauthorized={onUnauthorized} efforts={efforts} onCreatedAndOpen={created => setModal({ mode: "edit", row: created })} onDelete={modal.mode === "edit" ? (r) => { setModal(null); setConfirmDelete(r); } : null} />}
 
       {/* ── Conferma eliminazione ── */}
       {confirmDelete && (

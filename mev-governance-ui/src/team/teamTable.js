@@ -91,7 +91,7 @@ export function detailHeaders(rows) {
 }
 
 // Il file: un foglio «Team» con le righe che si vedono (con tutte le colonne, anche i dati di dettaglio) e un foglio «Filtri» che dice cosa e' stato esportato.
-export function buildTeamWorkbook(rows, { filters = {}, search = '', includeDestaffati = false, labels = {}, now = new Date(), today = now } = {}) {
+export function buildTeamWorkbook(rows, { filters = {}, search = '', includeDestaffati = false, labels = {}, now = new Date(), today = now, efforts = [] } = {}) {
   const { map, headers: extraHeaders } = detailHeaders(rows);
   const headers = [...BASE.map(([header]) => header), ...extraHeaders];
   const body = rows.map(row => {
@@ -108,7 +108,22 @@ export function buildTeamWorkbook(rows, { filters = {}, search = '', includeDest
   const info = XLSX.utils.aoa_to_sheet([['Esportazione del Team'], ['Esportato il', now.toLocaleString('it-IT')], ['Righe esportate', rows.length], ['Risorse destaffate', includeDestaffati ? 'incluse' : 'escluse (nascoste nella tabella)'], ['Ricerca', search || '—'], ...(used.length ? used : [['Filtri', 'nessuno']])]);
   info['!cols'] = [{ wch: 28 }, { wch: 70 }];
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, sheet, 'Team'); XLSX.utils.book_append_sheet(wb, info, 'Filtri');
+  const gg = buildEffortSheet(rows, efforts); if (gg) XLSX.utils.book_append_sheet(wb, gg, 'Giornate');
   return wb;
+}
+
+// Il foglio «Giornate»: una riga per risorsa, un mese per colonna (giornate), poi il totale e il costo (giornate x COR). Solo per le risorse esportate e solo se ci sono giornate.
+export function buildEffortSheet(rows, efforts) {
+  const ids = new Set(rows.map(r => r.id)); const mine = (efforts || []).filter(e => ids.has(e.memberId)); if (!mine.length) return null;
+  const months = [...new Set(mine.map(e => e.month))].sort(); const byKey = new Map(mine.map(e => [`${e.memberId}|${e.month}`, Number(e.days) || 0]));
+  const head = ['Risorsa', 'Ambito', 'COR (€)', ...months, 'Totale giornate', 'Costo totale (€)'];
+  const body = rows.filter(r => months.some(m => byKey.has(`${r.id}|${m}`))).map(r => {
+    const days = months.map(m => (byKey.has(`${r.id}|${m}`) ? byKey.get(`${r.id}|${m}`) : null)); const total = days.reduce((n, d) => n + (d || 0), 0); const cor = Number(r.cor);
+    return [r.risorsa, r.ambito || null, Number.isFinite(cor) && cor > 0 ? cor : null, ...days, Math.round(total * 100) / 100, Number.isFinite(cor) && cor > 0 ? Math.round(total * cor * 100) / 100 : null];
+  });
+  const sheet = XLSX.utils.aoa_to_sheet([head, ...body]); sheet['!cols'] = head.map((h, c) => ({ wch: Math.min(40, Math.max(8, String(h).length + 2, ...body.map(r => String(r[c] ?? '').length + 1))) }));
+  sheet['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: Math.max(body.length, 1), c: head.length - 1 } }) }; sheet['!views'] = [{ state: 'frozen', xSplit: 1, ySplit: 1 }];
+  return sheet;
 }
 
 export const exportFileName = (now = new Date()) => `Team ${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}.xlsx`;

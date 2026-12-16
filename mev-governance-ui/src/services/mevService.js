@@ -1793,6 +1793,26 @@ export const importTeam = async (rows) => {
   return r.json();
 };
 
+// Foglio «Costo Team»: risorse e giornate per mese. Non toglie nessuno; ritorna cosa e' stato creato, aggiornato e saltato.
+export const importTeamCost = async (rows) => {
+  const r = await fetchWithRefresh(`${API_BASE_URL}/api/team/import-cost`, {
+    method: "POST", headers: authHeaders(), body: JSON.stringify({ rows }),
+  });
+  if (r.status === 401) throw new Error("401");
+  if (!r.ok) {
+    const body = await r.json().catch(() => null);
+    throw new Error(body?.message || `HTTP ${r.status}`);
+  }
+  return r.json();
+};
+// Le giornate di ogni risorsa per mese: [{ memberId, month: "2026-03", days }]
+export const getTeamEfforts = async () => {
+  const r = await fetchWithRefresh(`${API_BASE_URL}/api/team/efforts`, { headers: authHeaders() });
+  if (r.status === 401) throw new Error("401");
+  if (!r.ok) throw new Error("Errore caricamento giornate");
+  return r.json();
+};
+
 // Links to a catalog contract that no longer exists (revisions and evaluations). Reading and repairing; the preview writes nothing.
 export const getContractOrphans = async () => {
   const response = await fetchWithRefresh(`${API_BASE_URL}/api/configuratore/contracts/orphans`, { headers: authHeaders() });

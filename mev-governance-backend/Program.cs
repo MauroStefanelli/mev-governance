@@ -425,6 +425,18 @@ using (var scope = app.Services.CreateScope())
                 CREATE UNIQUE INDEX IF NOT EXISTS ""ux_team_holiday_day""
                     ON ""{sch}"".""TeamHolidays"" (""AmbienteId"", ""Day"");
             ");
+            // Giornate impegnate per risorsa e per mese (import del foglio «Costo Team»): una riga per risorsa e mese
+            db.Database.ExecuteSqlRaw($@"
+                CREATE TABLE IF NOT EXISTS ""{sch}"".""TeamEfforts"" (
+                    ""Id""           SERIAL PRIMARY KEY,
+                    ""AmbienteId""   INTEGER NOT NULL DEFAULT 0,
+                    ""TeamMemberId"" INTEGER NOT NULL,
+                    ""Month""        DATE NOT NULL,
+                    ""Days""         NUMERIC NOT NULL DEFAULT 0
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS ""ux_team_effort_month""
+                    ON ""{sch}"".""TeamEfforts"" (""AmbienteId"", ""TeamMemberId"", ""Month"");
+            ");
             // Aggiunge le nuove colonne TeamMembers per tabelle già esistenti
             db.Database.ExecuteSqlRaw($@"
                 ALTER TABLE ""{sch}"".""TeamMembers"" ADD COLUMN IF NOT EXISTS ""Adrc""         NUMERIC NULL;

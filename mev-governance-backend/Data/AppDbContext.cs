@@ -33,6 +33,7 @@ public class AppDbContext : DbContext
     public DbSet<TeamMember> TeamMembers => Set<TeamMember>();
     public DbSet<TeamAbsence> TeamAbsences => Set<TeamAbsence>();
     public DbSet<TeamHoliday> TeamHolidays => Set<TeamHoliday>();
+    public DbSet<TeamEffort> TeamEfforts => Set<TeamEffort>();
     public DbSet<InitiativeRevision> InitiativeRevisions => Set<InitiativeRevision>();
     public DbSet<InitiativeDocument> InitiativeDocuments => Set<InitiativeDocument>();
     public DbSet<InitiativeDocumentEvent> InitiativeDocumentEvents => Set<InitiativeDocumentEvent>();
@@ -54,6 +55,7 @@ public class AppDbContext : DbContext
 
         modelBuilder.Entity<TeamAbsence>().HasIndex(a => new { a.AmbienteId, a.TeamMemberId, a.Day }).IsUnique();
         modelBuilder.Entity<TeamHoliday>().HasIndex(h => new { h.AmbienteId, h.Day }).IsUnique();
+        modelBuilder.Entity<TeamEffort>().HasIndex(e => new { e.AmbienteId, e.TeamMemberId, e.Month }).IsUnique();
         base.OnModelCreating(modelBuilder);
     }
 }

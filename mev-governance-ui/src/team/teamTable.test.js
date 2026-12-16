@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import { TABLE_COLUMNS, FILTER_COLUMNS, EMPTY, italianDate, cellText, isActive, filterRows, hasFilters, optionsFor, nextSort, sortRows, buildTeamWorkbook, detailHeaders, exportFileName } from './teamTable';
+import { buildEffortSheet, TABLE_COLUMNS, FILTER_COLUMNS, EMPTY, italianDate, cellText, isActive, filterRows, hasFilters, optionsFor, nextSort, sortRows, buildTeamWorkbook, detailHeaders, exportFileName } from './teamTable';
 
 const rows = [
   { id: 1, risorsa: 'Rossi Anna', ambito: 'PM', posteApplication: 'ILP', grade: 'D03R1', dataIngresso: '2023-01-20', dataUscita: null, cor: 653.26, adrc: 418.09, percImpegno: 100, email: 'a@x.it', extra: { SEDE: 'Roma', Telelavoro: 'Sì' } },
@@ -91,4 +91,19 @@ describe('file Excel esportato', () => {
   test('nessuna riga: il file ha solo l\'intestazione, senza errori', () => { const { team } = read([]); expect(team).toHaveLength(1); });
   test('il file si scrive davvero come .xlsx e si rilegge identico', () => { const bytes = XLSX.write(buildTeamWorkbook(rows, { now: new Date(), today }), { type: 'array', bookType: 'xlsx', cellDates: true }); const back = XLSX.read(bytes, { type: 'array', cellDates: true }); expect(XLSX.utils.sheet_to_json(back.Sheets.Team).map(r => r.Risorsa)).toEqual(names(rows)); });
   test('il nome del file ha la data', () => { expect(exportFileName(new Date('2026-06-05T10:00:00'))).toBe('Team 20260605.xlsx'); });
+});
+
+describe('foglio «Giornate» nel file esportato', () => {
+  const list = [{ id: 1, risorsa: 'Rossi Anna', ambito: 'PM', cor: 600 }, { id: 2, risorsa: 'Verdi Luca', ambito: 'X', cor: null }, { id: 3, risorsa: 'Senza Giornate', cor: 100 }];
+  const efforts = [{ memberId: 1, month: '2026-03', days: 7 }, { memberId: 1, month: '2026-05', days: 3.5 }, { memberId: 2, month: '2026-03', days: 2 }, { memberId: 99, month: '2026-03', days: 50 }];
+  const sheetRows = (rows, e) => XLSX.utils.sheet_to_json(buildEffortSheet(rows, e), { header: 1 });
+  test('una riga per risorsa con giornate, un mese per colonna, totale e costo (giornate x COR)', () => {
+    const out = sheetRows(list, efforts); expect(out[0]).toEqual(['Risorsa', 'Ambito', 'COR (€)', '2026-03', '2026-05', 'Totale giornate', 'Costo totale (€)']); expect(out[1]).toEqual(['Rossi Anna', 'PM', 600, 7, 3.5, 10.5, 6300]); expect(out).toHaveLength(3);
+  });
+  test('senza COR il costo è vuoto (non zero); chi non ha giornate non c\'è; le risorse non esportate non entrano', () => {
+    const out = sheetRows(list, efforts); expect(out[2][0]).toBe('Verdi Luca'); expect(out[2][2]).toBeUndefined(); expect(out[2][5]).toBe(2); expect(out[2][6]).toBeUndefined(); expect(out.some(r => r[0] === 'Senza Giornate')).toBe(false); expect(sheetRows([list[0]], efforts)).toHaveLength(2);
+  });
+  test('senza giornate il foglio non c\'è, e nel file compare solo se ci sono', () => {
+    expect(buildEffortSheet(list, [])).toBeNull(); expect(buildEffortSheet([], efforts)).toBeNull(); expect(buildTeamWorkbook(list, { now: new Date(), today }).SheetNames).toEqual(['Team', 'Filtri']); expect(buildTeamWorkbook(list, { now: new Date(), today, efforts }).SheetNames).toEqual(['Team', 'Filtri', 'Giornate']);
+  });
 });
