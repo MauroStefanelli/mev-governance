@@ -313,6 +313,9 @@ export function TowServicesSections({ services }) {
   );
 }
 
+// Una proposta di contratto MEV per un contratto appena importato: il codice parte dal nome (maiuscolo, senza spazi) e si puo' cambiare.
+export const suggestMevCode = name => String(name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+
 // ── Pagina Sintesi Contratto ───────────────────────────────────────────────
 function ContractSummaryView({ contract, lotId, onLotChange, onBack }) {
   const summary = CONTRACT_SUMMARIES[contract.contractId];
@@ -506,7 +509,7 @@ function ContractSummaryView({ contract, lotId, onLotChange, onBack }) {
 }
 
 // ── Componente principale ──────────────────────────────────────────────────
-export default function ContractArchivePage({ ambienti = [], allUsers = [] }) {
+export default function ContractArchivePage({ ambienti = [], allUsers = [], onCreateAmbiente, onGoToAccess }) {
   const archiveRef = React.useRef(null);
   const [search, setSearch] = useState('');
   const [contractOrder, setContractOrder] = useState(() => {
@@ -577,6 +580,9 @@ export default function ContractArchivePage({ ambienti = [], allUsers = [] }) {
   const [togglingLot, setToggling]    = useState({});
   const [lotCodes, setLotCodes]       = useState({});
   const [lotEnvSel, setLotEnvSel]     = useState({});
+  const ambientiRef = React.useRef(ambienti); ambientiRef.current = ambienti;   // sempre l'elenco piu' recente, anche dentro funzioni create prima
+  // Dopo l'importazione di un contratto nuovo: si propone di crearne il contratto MEV (codice scelto da chi importa) e di collegare i lotti
+  const [mevOffer, setMevOffer]       = useState(null);   // { contractId, name, lotIds, code, description, saving, error }
   const [savingLot, setSavingLot]     = useState({});
 
   // Stato per aggiornamento file su lotto esistente
@@ -601,7 +607,8 @@ export default function ContractArchivePage({ ambienti = [], allUsers = [] }) {
     setModal(m => m ? { ...m, towImpact: clean } : m);
   };
 
-  const loadContracts = async () => {
+  // «envs»: i contratti MEV da usare per preselezionare il menu (di solito quelli della pagina; dopo averne creato uno, l'elenco appena aggiornato)
+  const loadContracts = async (envs = ambientiRef.current) => {
     setLoading(true);
     try {
       const cs = await getConfiguratoreContracts();
@@ -614,7 +621,7 @@ export default function ContractArchivePage({ ambienti = [], allUsers = [] }) {
           const key = c.contractId + '|' + l.lotId;
           codes[key] = l.codiceContratto || '';
           if (l.codiceContratto) {
-            const env = ambienti.find(a => a.codiceContratto === l.codiceContratto);
+            const env = envs.find(a => a.codiceContratto === l.codiceContratto);
             envSel[key] = env ? String(env.id) : '';
           }
         });
@@ -629,6 +636,17 @@ export default function ContractArchivePage({ ambienti = [], allUsers = [] }) {
   };
 
   useEffect(() => { loadContracts(); }, []); // eslint-disable-line
+  // Quando l'elenco dei contratti MEV cambia (ne e' stato creato uno), il menu di ogni lotto mostra il codice gia' collegato
+  useEffect(() => {
+    setLotEnvSel(prev => {
+      const next = { ...prev };
+      archContracts.forEach(c => (c.lots || []).forEach(l => {
+        const key = c.contractId + '|' + l.lotId;
+        if (l.codiceContratto && !next[key]) { const env = ambienti.find(a => a.codiceContratto === l.codiceContratto); if (env) next[key] = String(env.id); }
+      }));
+      return next;
+    });
+  }, [ambienti, archContracts]);
 
   // Apre il modale e carica le gare disponibili
   const handleOpenGaraModal = async () => {
@@ -715,6 +733,27 @@ export default function ContractArchivePage({ ambienti = [], allUsers = [] }) {
     } finally { setDeleting(false); }
   };
 
+  // Crea il contratto MEV proposto e collega ad esso i lotti del contratto appena importato. Solo su conferma di chi importa.
+  const handleCreateMev = async () => {
+    const offer = mevOffer; if (!offer || offer.saving) return;
+    const code = offer.code.trim();
+    if (!code) { setMevOffer({ ...offer, error: 'Scrivi il codice del contratto MEV.' }); return; }
+    setMevOffer({ ...offer, saving: true, error: '' });
+    let created = false;
+    try {
+      await onCreateAmbiente(code, (offer.description || '').trim());
+      created = true;
+      for (const lotId of offer.lotIds) await updateConfiguratoreLot(offer.contractId, lotId, { codiceContratto: code });
+      setMevOffer(null);
+      setMsg({ type: 'ok', text: 'Contratto MEV «' + code + '» creato e collegato ai lotti: ' + offer.lotIds.map(id => 'Lotto ' + id).join(', ') + '.' });
+      await loadContracts();
+    } catch (e) {
+      const text = String(e.message || '').replace(/^"|"$/g, '');
+      // Se il contratto MEV e' stato creato ma il collegamento no, lo si dice: non resta niente a meta' in silenzio
+      setMevOffer({ ...offer, saving: false, error: created ? 'Il contratto MEV «' + code + '» è stato creato, ma il collegamento ai lotti non è riuscito: ' + text + ' Riprova da «Collegamenti MEV».' : text || 'Creazione non riuscita.' });
+    }
+  };
+
   const handleSaveLotCode = async (contractId, lotId) => {
     const key = contractId + '|' + lotId;
     const env = ambienti.find(a => a.id === parseInt(lotEnvSel[key], 10));
@@ -798,6 +837,7 @@ export default function ContractArchivePage({ ambienti = [], allUsers = [] }) {
       });
       const warnings = result.warnings?.length ? ' Avvisi: ' + result.warnings.join('; ') : '';
       setMsg({ type: warnings ? 'error' : 'ok', text: result.message + warnings });
+      if (onCreateAmbiente) setMevOffer({ contractId, name: ncName.trim(), lotIds: ids, code: suggestMevCode(ncName), description: ncName.trim(), saving: false, error: '' });
       setNcName(''); setNcLotIds(DEFAULT_LOT_IDS); setNcLotNames({}); setNcLotFiles({}); setNcLotShares({}); setNcRules(null);
       setShowForm(false);
       await loadContracts();
@@ -964,6 +1004,30 @@ export default function ContractArchivePage({ ambienti = [], allUsers = [] }) {
       {/* Messaggio */}
       {archMsg.text && (
         <div role={archMsg.type === 'ok' ? 'status' : 'alert'} style={archMsg.type === 'ok' ? S.msgOk : S.msgErr}>{archMsg.text}</div>
+      )}
+
+      {/* Proposta: il contratto appena importato non ha ancora un contratto MEV a cui collegare i lotti */}
+      {mevOffer && (
+        <section aria-labelledby="mev-offer-title" style={{ ...S.card, borderTop: '3px solid #1a73e8' }}>
+          <h2 id="mev-offer-title" style={S.h2}>Creare il contratto MEV per «{mevOffer.name}»?</h2>
+          <p style={S.muted}>
+            Il contratto è nell&apos;archivio, ma per usarlo in MEV serve un <strong>contratto MEV</strong> (un codice) a cui collegare {mevOffer.lotIds.length > 1 ? 'i lotti' : 'il lotto'} {mevOffer.lotIds.join(', ')}.
+            Non lo creo da solo: scegli tu il codice. Se esiste già, salta e collegalo da «Collegamenti MEV».
+          </p>
+          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end', marginTop: 12 }}>
+            <label style={{ ...S.labelStyle, flex: '1 1 200px' }}>Codice contratto MEV
+              <input value={mevOffer.code} disabled={mevOffer.saving} onChange={e => setMevOffer(o => ({ ...o, code: e.target.value, error: '' }))} style={S.inputStyle} />
+            </label>
+            <label style={{ ...S.labelStyle, flex: '2 1 260px' }}>Descrizione
+              <input value={mevOffer.description} disabled={mevOffer.saving} onChange={e => setMevOffer(o => ({ ...o, description: e.target.value }))} style={S.inputStyle} />
+            </label>
+            <button type="button" style={{ ...S.btnPrimary, ...(mevOffer.saving || !mevOffer.code.trim() ? S.btnDisabled : {}) }} disabled={mevOffer.saving || !mevOffer.code.trim()} onClick={handleCreateMev}>
+              {mevOffer.saving ? 'Creazione…' : 'Crea e collega i lotti'}
+            </button>
+            <button type="button" style={S.btnGhost} disabled={mevOffer.saving} onClick={() => setMevOffer(null)}>Non ora</button>
+          </div>
+          {mevOffer.error && <p role="alert" style={{ ...S.msgErr, marginTop: 12 }}>{mevOffer.error}</p>}
+        </section>
       )}
 
       {/* ── Form nuovo contratto ── */}
@@ -1302,6 +1366,15 @@ export default function ContractArchivePage({ ambienti = [], allUsers = [] }) {
                         <p style={{ margin: '0 0 6px', fontSize: 12, fontWeight: 700, color: '#29415e' }}>
                           Associa Codice Contratto MEV per Lotto
                         </p>
+                        <p className="ca-caption" style={{ margin: 0, fontSize: 12, color: '#52657d' }}>
+                          Qui non scegli un contratto dell&apos;archivio: scegli il <strong>contratto MEV</strong> (il codice che usi in MEV) a cui corrisponde ogni lotto di «{c.name || c.contractId}». Un contratto MEV si crea una volta sola, in «Contratti MEV e accessi».
+                        </p>
+                        {ambienti.length === 0 && (
+                          <div role="status" className="ca-notice" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                            <span>Nessun contratto MEV disponibile: creane uno, poi torna qui e scegli il suo codice nel menu.</span>
+                            {onGoToAccess && <button type="button" style={{ ...S.btnGhost, ...S.btnCompact }} onClick={onGoToAccess}>Crea un contratto MEV</button>}
+                          </div>
+                        )}
                         {visible.map(l => {
                           const key = c.contractId + '|' + l.lotId;
                           return (
