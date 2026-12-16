@@ -282,6 +282,37 @@ const LOT_CHOICES = ['1', '2', '3', '4', '5', '6'];
 const DEFAULT_LOT_IDS = ['1', '2'];
 const sortedLotIds = ids => LOT_CHOICES.filter(id => (ids || []).includes(id));
 
+// «Servizi oggetto dell'Accordo» e «Prezzi» del lotto, come stanno nel capitolato / accordo quadro: una riga per codice TOW. Si mostra solo cio' che il documento dice (non tutti i contratti hanno le stesse colonne).
+const num = v => (v === undefined || v === null || v === '' ? '' : new Intl.NumberFormat('it-IT', { maximumFractionDigits: 2 }).format(Number(v)));
+const money = v => (v === undefined || v === null || v === '' ? '' : euro.format(Number(v)));
+export function TowServicesSections({ services }) {
+  const list = (services || []).filter(sv => sv && sv.id);
+  if (!list.length) return null;
+  const has = key => list.some(sv => sv[key] !== undefined && sv[key] !== null && sv[key] !== '');
+  const needsColumns = [['ambito', 'Ambito'], ['id', 'Type-of-Work'], ['descrizione', 'Descrizione'], ['unita', 'Unità misura'], ['quantita', 'Qtà', num], ['pesoEffort', 'Peso effort %', v => (v === undefined || v === null ? '' : num(v) + '%')]].filter(([key]) => key === 'id' || has(key));
+  const priceColumns = [['modalita', 'Modalità di erogazione'], ['id', 'Type-of-Work'], ['unita', 'Unità misura'], ['quantitaOfferta', 'Qtà', num], ['prezzoUnitario', 'Prezzo unitario (IVA esclusa)', money], ['prezzoTotale', 'Prezzo totale (IVA esclusa)', money]].filter(([key]) => key === 'id' || has(key));
+  const cell = (sv, [key, , fmt]) => (fmt ? fmt(sv[key]) : (sv[key] ?? ''));
+  const showNeeds = needsColumns.length > 1; const showPrices = priceColumns.length > 1;
+  const total = list.reduce((sum, sv) => sum + (Number(sv.prezzoTotale) || 0), 0);
+  return (
+    <>
+      {showNeeds && (
+        <div style={S.summarySection} role="region" aria-label="Servizi oggetto dell'Accordo">
+          <h2 style={{ margin: '0 0 12px', color: '#102a47' }}>Servizi oggetto dell&apos;Accordo</h2>
+          <SummaryTable headers={needsColumns.map(c => c[1])} rows={list.map(sv => needsColumns.map(c => cell(sv, c)))} />
+        </div>
+      )}
+      {showPrices && (
+        <div style={S.summarySection} role="region" aria-label="Prezzi">
+          <h2 style={{ margin: '0 0 12px', color: '#102a47' }}>Prezzi</h2>
+          <SummaryTable headers={priceColumns.map(c => c[1])} rows={list.map(sv => priceColumns.map(c => cell(sv, c)))} />
+          {total > 0 && <p style={S.summaryNote}><strong>Importo totale offerto:</strong> {euro.format(total)} (IVA esclusa), somma dei prezzi totali delle righe.</p>}
+        </div>
+      )}
+    </>
+  );
+}
+
 // ── Pagina Sintesi Contratto ───────────────────────────────────────────────
 function ContractSummaryView({ contract, lotId, onLotChange, onBack }) {
   const summary = CONTRACT_SUMMARIES[contract.contractId];
@@ -291,6 +322,7 @@ function ContractSummaryView({ contract, lotId, onLotChange, onBack }) {
   const common = summary?.common;
   const catalog = Array.isArray(lot.catalog) ? lot.catalog : [];
   const towPrices = lot.towPrices && typeof lot.towPrices === 'object' ? lot.towPrices : {};
+  const towServices = Array.isArray(lot.towServices) ? lot.towServices : [];
 
   return (
     <div style={S.summaryPage}>
@@ -447,6 +479,7 @@ function ContractSummaryView({ contract, lotId, onLotChange, onBack }) {
               }
             </div>
           </div>
+          {towServices.length > 0 && <TowServicesSections services={towServices} />}
           {catalog.length > 0 && (
             <div style={S.summarySection}>
               <h2 style={{ margin: '0 0 12px', color: '#102a47' }}>Voci di catalogo ({catalog.length})</h2>

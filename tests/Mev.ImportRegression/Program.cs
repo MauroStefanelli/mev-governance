@@ -157,6 +157,7 @@ Check(withFooter.Contains("Testo utile") && withFooter.Contains("seguito utile")
 checks += RealLayoutRegression.Run();
 checks += await GaraAiRegression.Run();
 checks += ContractPricingRegression.Run();
+checks += TowServicesRegression.Run();
 Console.WriteLine($"PASS: {checks} verifiche backend.");
 
 sealed class FakeClientFactory(string response) : IHttpClientFactory

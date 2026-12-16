@@ -201,3 +201,36 @@ describe('«Nuovo contratto»: i lotti si scelgono, non si contano', () => {
     await openForm(); fireEvent.click(lotBox('1')); fireEvent.click(lotBox('4')); upload('Capitolato tecnico PDF', pdf('c.pdf')); submit(); await screen.findByRole('status'); fireEvent.click(screen.getByRole('button', { name: '+ Nuovo contratto' })); expect(lotBox('1')).toBeChecked(); expect(lotBox('2')).toBeChecked(); expect(lotBox('4')).not.toBeChecked();
   });
 });
+
+describe('Sintesi del lotto: «Servizi oggetto dell\'Accordo» e «Prezzi» letti dal capitolato', () => {
+  const services = [
+    { id: 'TOW02.1', ambito: 'Sviluppo Software', modalita: 'Servizi a TASK', descrizione: 'Supporto alla raccolta dei requisiti', unita: 'N. Tow', quantita: 400, pesoEffort: 21.56, quantitaOfferta: 400, prezzoUnitario: 4059, prezzoTotale: 1623600 },
+    { id: 'TOW02.5', ambito: 'Manutenzione', modalita: 'Servizi a canone', descrizione: 'Application Operation piattaforma MWDM', unita: 'N. Mesi', quantita: 30, pesoEffort: 6.82, quantitaOfferta: 30, prezzoUnitario: 17118, prezzoTotale: 513540 },
+  ];
+  const withServices = (list) => [{ contractId: 'aq', name: 'AQ Servizi integrati', builtin: false, rulesFile: 'aq.pdf', lots: [{ lotId: '2', name: 'Lotto 2', active: true, tow5Share: 65, towPrices: { 'TOW02.1': 4059, 'TOW02.5': 17118 }, towServices: list }] }];
+  const openSummary = async (list) => { service.getConfiguratoreContracts.mockResolvedValue(withServices(list)); render(<ContractArchivePage ambienti={ambienti} />); await screen.findByRole('heading', { name: 'AQ Servizi integrati' }); fireEvent.click(screen.getByRole('button', { name: 'Sintesi' })); };
+  const table = name => within(screen.getByRole('region', { name })).getByRole('table');
+  const rowsOf = name => [...table(name).querySelectorAll('tr')].map(r => [...r.querySelectorAll('th,td')].map(c => c.textContent));
+
+  test('la sintesi mostra le due tabelle, una riga per codice TOW', async () => {
+    await openSummary(services); expect(screen.getByRole('heading', { name: 'Servizi oggetto dell\'Accordo' })).toBeInTheDocument(); expect(screen.getByRole('heading', { name: 'Prezzi' })).toBeInTheDocument();
+    const needs = rowsOf('Servizi oggetto dell\'Accordo'); expect(needs[0]).toEqual(['Ambito', 'Type-of-Work', 'Descrizione', 'Unità misura', 'Qtà', 'Peso effort %']); expect(needs[1]).toEqual(['Sviluppo Software', 'TOW02.1', 'Supporto alla raccolta dei requisiti', 'N. Tow', '400', '21,56%']); expect(needs[2].slice(1, 2)).toEqual(['TOW02.5']);
+  });
+  test('«Prezzi» mostra il prezzo UNITARIO e il totale in euro, la modalità e l\'importo totale offerto', async () => {
+    await openSummary(services); const prices = rowsOf('Prezzi'); expect(prices[0]).toEqual(['Modalità di erogazione', 'Type-of-Work', 'Unità misura', 'Qtà', 'Prezzo unitario (IVA esclusa)', 'Prezzo totale (IVA esclusa)']);
+    expect(prices[1][0]).toBe('Servizi a TASK'); expect(prices[1][4].replace(/\s/g, ' ')).toMatch(/4\.059,00/); expect(prices[1][5].replace(/\s/g, ' ')).toMatch(/1\.623\.600,00/); expect(prices[2][4].replace(/\s/g, ' ')).toMatch(/17\.118,00/);
+    expect(screen.getByText(/Importo totale offerto:/).parentElement.textContent.replace(/\s/g, ' ')).toMatch(/2\.137\.140,00/);
+  });
+  test('non tutti i contratti sono uguali: le colonne che il documento non ha non compaiono', async () => {
+    await openSummary([{ id: 'TOW02.1', quantita: 400, pesoEffort: 20 }, { id: 'TOW02.2', quantita: 600, pesoEffort: 80 }]); expect(rowsOf('Servizi oggetto dell\'Accordo')[0]).toEqual(['Type-of-Work', 'Qtà', 'Peso effort %']); expect(screen.queryByRole('region', { name: 'Prezzi' })).toBeNull();
+  });
+  test('solo prezzi: nessuna tabella dei fabbisogni inventata', async () => {
+    await openSummary([{ id: 'TOW02.1', prezzoUnitario: 100 }, { id: 'TOW02.2', prezzoUnitario: 200 }]); expect(screen.queryByRole('region', { name: 'Servizi oggetto dell\'Accordo' })).toBeNull(); expect(rowsOf('Prezzi')[0]).toEqual(['Type-of-Work', 'Prezzo unitario (IVA esclusa)']); expect(screen.queryByText(/Importo totale offerto/)).toBeNull();
+  });
+  test('un lotto senza servizi (contratti già importati) non mostra le due tabelle e non si rompe', async () => {
+    await openSummary([]); expect(screen.queryByRole('heading', { name: 'Servizi oggetto dell\'Accordo' })).toBeNull(); expect(screen.queryByRole('heading', { name: 'Prezzi' })).toBeNull(); expect(screen.getByText('Configurazione economica')).toBeInTheDocument();
+  });
+  test('valori mancanti o strani non rompono la tabella', async () => {
+    await openSummary([{ id: 'TOW02.1', quantita: 0, pesoEffort: 0, prezzoUnitario: 0 }, { id: 'TOW02.2' }, null, { descrizione: 'senza codice' }]); expect(rowsOf('Servizi oggetto dell\'Accordo').length).toBe(3);
+  });
+});

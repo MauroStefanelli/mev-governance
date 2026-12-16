@@ -181,6 +181,14 @@ public class GareController : ControllerBase
                     lotto["tow"] = towArr;
                     if (!string.IsNullOrEmpty(towSource)) lotto["towSource"] = towSource;
                 }
+                // «Servizi oggetto dell'Accordo» e «Prezzi» del capitolato / accordo quadro: una riga per codice TOW, con il prezzo UNITARIO
+                try
+                {
+                    using var sv = file.OpenReadStream();
+                    var services = ContractParserService.ExtractTowServices(sv, lotNum);
+                    if (services.Count > 0) lotto["towServices"] = JsonSerializer.SerializeToNode(services.Select(ConfiguratoreController.TowServiceView).ToList());
+                }
+                catch (Exception ex) { lotto["_towServicesError"] = ex.Message; }
                 lotto["_towCapitolatoCount"] = towCapitolato.Count;
                 lotto["_towPricesCount"]     = towPrices.Count;
                 if (towError != null) lotto["_towError"] = towError;
@@ -497,6 +505,17 @@ public class GareController : ControllerBase
                     }
                 }
             }
+            // Servizi letti dal capitolato (prezzo unitario, quantita', peso): completano i prezzi che l'offerta Excel non ha
+            var towServicesNode = lotto["towServices"]?.AsArray();
+            if (towServicesNode != null)
+            {
+                foreach (var sv in towServicesNode)
+                {
+                    var code = sv?["id"]?.GetValue<string>(); double unit = 0;
+                    try { unit = sv?["prezzoUnitario"]?.GetValue<double>() ?? 0; } catch { }
+                    if (!string.IsNullOrWhiteSpace(code) && unit > 0 && !towPrices.ContainsKey(code!)) towPrices[code!] = unit;
+                }
+            }
             if (towPrices.Count == 0)
                 warnings.Add($"Lotto {lotId}: nessun prezzo TOW dall'offerta Excel. Carica il listino manualmente.");
 
@@ -605,6 +624,7 @@ public class GareController : ControllerBase
                 ["garaLottoIndex"]   = i,
                 ["importoBase"]      = lotto["importoBase"]?.DeepClone(),
                 ["towPrices"]        = towPrices,
+                ["towServices"]      = towServicesNode?.DeepClone() ?? new JsonArray(),
                 ["towImpact"]        = towImpact,
                 ["catalog"]          = catalogArray,
             };

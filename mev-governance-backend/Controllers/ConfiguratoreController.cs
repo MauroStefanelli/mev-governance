@@ -318,6 +318,15 @@ public class ConfiguratoreController : ControllerBase
                 }
             }
 
+            // Servizi (Type-of-Work con quantita', peso, unita') e prezzi UNITARI: si leggono dalle tabelle del PDF (listino e/o capitolato / accordo quadro) e si uniscono per codice TOW
+            var services = new List<TowService>();
+            foreach (var pdfSource in new[] { priceFile, rfFile }.Where(f => f != null && f.FileName.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)).Distinct())
+            {
+                try { await using var svStream = pdfSource!.OpenReadStream(); services.AddRange(ContractParserService.ExtractTowServices(svStream, lotNum)); }
+                catch (Exception ex) { errors.Add($"Lotto {lotId} servizi in '{pdfSource!.FileName}': {ex.Message}"); }
+            }
+            services = ContractParserService.MergeTowServices(services);
+
             if (towSourceFile != null)
             {
                 try
@@ -327,6 +336,8 @@ public class ConfiguratoreController : ControllerBase
                     towPrices = isExcel
                         ? ContractParserService.ParseTowPriceExcel(priceStream, lotNum)
                         : ContractParserService.ParseTowPricePdf(priceStream, lotNum);
+                    // Il prezzo di un TOW e' quello della colonna «Prezzo Unitario» della tabella «Prezzi», non l'ultimo importo della riga (che e' il totale)
+                    foreach (var sv in services.Where(x => x.PrezzoUnitario is > 0)) towPrices[sv.Id] = sv.PrezzoUnitario!.Value;
                     if (towPrices.Count == 0)
                         errors.Add($"Lotto {lotId}: nessun prezzo TOW trovato in '{towSourceFile.FileName}'");
                 }
@@ -339,6 +350,8 @@ public class ConfiguratoreController : ControllerBase
             {
                 errors.Add($"Lotto {lotId}: nessun file disponibile per i prezzi TOW (carica un listino o il capitolato)");
             }
+            if (towSourceFile != null && services.Count == 0 && towSourceFile.FileName.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+                errors.Add($"Lotto {lotId}: nessuna tabella «Servizi oggetto dell'Accordo» o «Prezzi» riconosciuta nel PDF (TOW{lotNum:00}.x): i prezzi, se presenti, sono stati letti riga per riga");
 
             var lotPayload = new Dictionary<string, object?>
             {
@@ -350,6 +363,7 @@ public class ConfiguratoreController : ControllerBase
                 ["codiceContratto"] = "",
                 ["catalog"]     = catalog,
                 ["towPrices"]   = towPrices,
+                ["towServices"] = services.Select(TowServiceView).ToList(),
             };
 
             var sqlLot = $@"
@@ -370,7 +384,7 @@ public class ConfiguratoreController : ControllerBase
                     new("title", meta.Name ?? $"Lotto {lotId}"),
                     new("pl",    JsonSerializer.Serialize(lotPayload)),
                 });
-                lotResults.Add(new { lotId, catalogEntries = catalog.Count, towEntries = towPrices.Count });
+                lotResults.Add(new { lotId, catalogEntries = catalog.Count, towEntries = towPrices.Count, services = services.Count });
             }
             catch (Exception ex)
             {
@@ -385,6 +399,22 @@ public class ConfiguratoreController : ControllerBase
             lots       = lotResults,
             warnings   = errors,
         });
+    }
+
+    // Un servizio (TOW) come lo vede l'app: nomi in italiano, solo cio' che il documento dice
+    public static Dictionary<string, object?> TowServiceView(TowService sv)
+    {
+        var view = new Dictionary<string, object?> { ["id"] = sv.Id };
+        if (!string.IsNullOrWhiteSpace(sv.Ambito)) view["ambito"] = sv.Ambito;
+        if (!string.IsNullOrWhiteSpace(sv.Modalita)) view["modalita"] = sv.Modalita;
+        if (!string.IsNullOrWhiteSpace(sv.Descrizione)) view["descrizione"] = sv.Descrizione;
+        if (!string.IsNullOrWhiteSpace(sv.Unita)) view["unita"] = sv.Unita;
+        if (sv.Quantita.HasValue) view["quantita"] = sv.Quantita;
+        if (sv.PesoEffort.HasValue) view["pesoEffort"] = sv.PesoEffort;
+        if (sv.QuantitaOfferta.HasValue) view["quantitaOfferta"] = sv.QuantitaOfferta;
+        if (sv.PrezzoUnitario.HasValue) view["prezzoUnitario"] = sv.PrezzoUnitario;
+        if (sv.PrezzoTotale.HasValue) view["prezzoTotale"] = sv.PrezzoTotale;
+        return view;
     }
 
     // ============================================================
@@ -1023,6 +1053,8 @@ public class ConfiguratoreController : ControllerBase
                     // Includi catalog e towPrices dal payload (popolati dall'import PDF/Excel)
                     ["catalog"] = payload.GetValueOrDefault("catalog") ?? new List<object?>(),
                     ["towPrices"] = payload.GetValueOrDefault("towPrices") ?? new Dictionary<string, object?>(),
+                    // «Servizi oggetto dell'Accordo» e «Prezzi» letti dal capitolato / accordo quadro (una riga per codice TOW)
+                    ["towServices"] = payload.GetValueOrDefault("towServices") ?? new List<object?>(),
                     // Prezzi OFFERTI dopo l'aggiudicazione (voce per voce), accanto al catalogo di gara: vedi OfferedCatalogController.
                     ["offeredCatalog"] = payload.GetValueOrDefault("offeredCatalog") ?? new List<object?>(),
                     ["offeredCatalogMeta"] = payload.GetValueOrDefault("offeredCatalogMeta"),

@@ -206,6 +206,120 @@ public static class ContractParserService
     }
 
     // ─────────────────────────────────────────────────────────────────────────
+    // SERVIZI E PREZZI DEL LOTTO DAL CAPITOLATO / ACCORDO QUADRO (PDF)
+    // Il documento ha due tabelle per lotto, entrambe con una riga per codice TOW:
+    //   «Servizi oggetto dell'Accordo» (Ambito · Type-of-Work · Unità Misura · Qtà · Peso Effort %)
+    //   «Prezzi»                        (Modalità · Descrizione · Type-of-Work · Unità Misura · Qtà · Prezzo Unitario · Prezzo Totale)
+    // Le due si uniscono per codice TOW. Non tutti i contratti hanno le stesse colonne: si legge cio' che c'e' e si lascia vuoto cio' che manca.
+    // Il PREZZO UNITARIO e' quello della colonna «Prezzo Unitario» (non il totale della riga).
+    // ─────────────────────────────────────────────────────────────────────────
+    public static List<TowService> ExtractTowServices(Stream pdfStream, int lot)
+    {
+        var bytes = ReadAllBytes(pdfStream);
+        using var pdf = PdfDocument.Open(bytes);
+        var all = new List<TowService>();
+        foreach (var page in pdf.GetPages())
+        {
+            var words = page.GetWords().Select(w => new Wd { Text = w.Text.Trim(), L = w.BoundingBox.Left, R = w.BoundingBox.Right, Y = w.BoundingBox.Bottom }).Where(w => w.Text.Length > 0).ToList();
+            all.AddRange(ExtractTowServicesFromWords(words, lot));
+        }
+        return MergeTowServices(all);
+    }
+
+    // Unisce le righe dello stesso codice TOW lette da tabelle e pagine diverse: ogni informazione si prende dalla tabella che la contiene.
+    public static List<TowService> MergeTowServices(IEnumerable<TowService> parts)
+    {
+        var map = new Dictionary<string, TowService>(StringComparer.OrdinalIgnoreCase);
+        foreach (var part in parts)
+        {
+            if (!map.TryGetValue(part.Id, out var sv)) { map[part.Id] = part; continue; }
+            sv.Ambito ??= part.Ambito; sv.Modalita ??= part.Modalita; sv.Unita ??= part.Unita;
+            if ((part.Descrizione?.Length ?? 0) > (sv.Descrizione?.Length ?? 0)) sv.Descrizione = part.Descrizione;
+            sv.Quantita ??= part.Quantita; sv.PesoEffort ??= part.PesoEffort; sv.QuantitaOfferta ??= part.QuantitaOfferta; sv.PrezzoUnitario ??= part.PrezzoUnitario; sv.PrezzoTotale ??= part.PrezzoTotale;
+        }
+        return map.Values.OrderBy(sv => sv.Id, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    // La logica, sulle sole parole di una pagina (testo + posizione): cosi' si prova anche senza un PDF.
+    public sealed class Wd { public string Text = ""; public double L, R, Y; public double C => (L + R) / 2; }
+
+    public static List<TowService> ExtractTowServicesFromWords(List<Wd> words, int lot)
+    {
+        var codeRx = new Regex(@"^TOW\s*0?(?<lot>\d+)\.(?<n>\d+)$", RegexOptions.IgnoreCase);
+        var moneyRx = new Regex(@"^(?:\d{1,3}(?:\.\d{3})+|\d{1,7}),\d{2}$");
+        var intRx = new Regex(@"^\d{1,3}(?:\.\d{3})*$");
+        var result = new List<TowService>();
+        var headers = words.Where(w => w.Text.Equals("Type-of-Work", StringComparison.OrdinalIgnoreCase)).OrderByDescending(w => w.Y).ToList();
+        for (int h = 0; h < headers.Count; h++)
+        {
+            var header = headers[h]; double nextHeaderY = h + 1 < headers.Count ? headers[h + 1].Y : -1;
+            var codes = words.Where(w => codeRx.IsMatch(w.Text) && w.Y < header.Y - 4 && w.Y > nextHeaderY).OrderByDescending(w => w.Y).ToList();
+            if (codes.Count == 0) continue;
+            // L'intestazione di una tabella occupa piu' righe (sopra e sotto «Type-of-Work»): si riconosce dalle parole che la compongono
+            var headWords = words.Where(w => w.Y <= header.Y + 16 && w.Y > codes[0].Y + 2 && w.Y >= header.Y - 40).ToList();
+            Wd? Find(params string[] names) => headWords.Where(w => names.Any(n => w.Text.Equals(n, StringComparison.OrdinalIgnoreCase))).OrderByDescending(w => w.Y).ThenBy(w => w.L).FirstOrDefault();
+            var qtyH = headWords.Where(w => w.Text.StartsWith("Qt", StringComparison.OrdinalIgnoreCase)).OrderByDescending(w => w.Y).FirstOrDefault();
+            var unitH = Find("Unità", "Unit\u00e0"); var weightH = Find("Peso"); var unitPriceH = Find("Unitario");
+            var ambitoH = Find("Ambito"); var descH = Find("Descrizione");
+            var totalH = headWords.Where(w => w.Text.Equals("Totale", StringComparison.OrdinalIgnoreCase)).OrderByDescending(w => w.L).FirstOrDefault();
+            bool needs = weightH != null, prices = unitPriceH != null; if (!needs && !prices) continue;
+            // La parte alta della tabella finisce sotto l'ultima parola di intestazione
+            var keyWords = headWords.Where(w => new[] { "Misura", "Effort", "%", "esclusa)", "(IVA", "Unitario", "Peso", "Ambito" }.Any(k => w.Text.Equals(k, StringComparison.OrdinalIgnoreCase)) && w.Y > codes[0].Y + 4);
+            double bandTop = keyWords.Select(w => w.Y).DefaultIfEmpty(header.Y).Min() - 2;
+            // Righe di totale (subtotali dentro la tabella e chiusura): non sono servizi e dividono i gruppi della colonna di sinistra
+            double lastCodeY = codes[^1].Y;
+            var stops = words.Where(w => (w.Text.Equals("Totale", StringComparison.OrdinalIgnoreCase) || w.Text.Equals("IMPORTO", StringComparison.OrdinalIgnoreCase)) && w.L > 100 && w.Y < codes[0].Y - 8 && w.Y > nextHeaderY).Select(w => w.Y).Distinct().OrderByDescending(y => y).ToList();
+            double tableEnd = stops.Where(y => y < lastCodeY - 6).DefaultIfEmpty(Math.Max(nextHeaderY, lastCodeY - 60)).Max();
+            bool OnStop(Wd w) => stops.Any(y => Math.Abs(w.Y - y) <= 4);
+            int Segment(double y) => stops.Count(s => s > y + 4);
+            var body = words.Where(w => w.Y <= bandTop && w.Y > tableEnd + 3 && !OnStop(w)).ToList();
+            var codeL = codes.Min(c => c.L);
+            var rows = codes.Select(c => new { Code = c, Words = new List<Wd>() }).ToList();
+            foreach (var w in body)
+            {
+                if (codeRx.IsMatch(w.Text)) continue;
+                var near = rows.OrderBy(r => Math.Abs(r.Code.Y - w.Y)).First(); near.Words.Add(w);
+            }
+            string Join(IEnumerable<Wd> ws) => string.Join(" ", ws.OrderByDescending(w => Math.Round(w.Y / 3)).ThenBy(w => w.L).Select(w => w.Text)).Trim();
+            foreach (var row in rows)
+            {
+                var m = codeRx.Match(row.Code.Text);
+                if (!int.TryParse(m.Groups["lot"].Value, out var lotOfRow) || lotOfRow != lot) continue;
+                var sv = new TowService { Id = $"TOW{lot:00}.{m.Groups["n"].Value}" };
+                double descLeft = codeL + 40, descRight = (unitH?.L ?? qtyH?.L ?? double.MaxValue) - 6;
+                var desc = Join(row.Words.Where(w => w.C >= descLeft && w.C < descRight && !Regex.IsMatch(w.Text, @"^(€|N\.)$")));
+                if (desc.Length > 0) sv.Descrizione = desc;
+                // colonne di sinistra: stesso gruppo di righe (tra due totali)
+                // le parole a sinistra della colonna dei codici che stanno nello stesso gruppo di righe (tra due totali), sopra o sotto il codice
+                var group = words.Where(w => w.Y <= bandTop && w.Y > tableEnd - 40 && w.R <= codeL + 2 && !OnStop(w) && !codeRx.IsMatch(w.Text) && Segment(w.Y) == Segment(row.Code.Y)).ToList();
+                if (needs && ambitoH != null) { var amb = Join(group.Where(w => w.C >= ambitoH.L)); if (amb.Length > 0) sv.Ambito = amb; }
+                if (prices && descH != null) { var mod = Join(group.Where(w => w.C < descH.L)); if (mod.Length > 0) sv.Modalita = mod; }
+                var unitWords = row.Words.Where(w => unitH != null && qtyH != null && w.C >= unitH.L - 10 && w.C < qtyH.L && !Regex.IsMatch(w.Text, @"^[\d.,%€]+$"));
+                var unit = Join(unitWords); if (unit.Length > 0 && unit.Length < 24) sv.Unita = unit;
+                if (needs && qtyH != null && weightH != null)
+                {
+                    var q = row.Words.Where(w => w.C >= qtyH.L && w.C < weightH.L - 4 && intRx.IsMatch(w.Text)).OrderBy(w => Math.Abs(w.Y - row.Code.Y)).FirstOrDefault();
+                    if (q != null) sv.Quantita = double.Parse(q.Text.Replace(".", ""), System.Globalization.CultureInfo.InvariantCulture);
+                    var pct = row.Words.Where(w => w.Text.EndsWith("%") && w.C >= weightH.L - 10).FirstOrDefault();
+                    if (pct != null && decimal.TryParse(pct.Text.Replace("%", "").Trim(), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.GetCultureInfo("it-IT"), out var pv)) sv.PesoEffort = (double)pv;
+                }
+                if (prices && unitPriceH != null)
+                {
+                    double totalX = totalH?.L ?? unitPriceH.L + 70; double split = (unitPriceH.L + totalX) / 2;
+                    var money = row.Words.Where(w => moneyRx.IsMatch(w.Text.Replace("€", ""))).ToList();
+                    var unitMoney = money.Where(w => w.C < split).OrderByDescending(w => w.C).FirstOrDefault();
+                    var totalMoney = money.Where(w => w.C >= split).OrderByDescending(w => w.C).FirstOrDefault();
+                    if (unitMoney != null) sv.PrezzoUnitario = ParseMoney(unitMoney.Text);
+                    if (totalMoney != null) sv.PrezzoTotale = ParseMoney(totalMoney.Text);
+                    if (qtyH != null) { var q = row.Words.Where(w => w.C >= qtyH.L - 6 && w.C < unitPriceH.L - 6 && intRx.IsMatch(w.Text)).OrderBy(w => Math.Abs(w.Y - row.Code.Y)).FirstOrDefault(); if (q != null) sv.QuantitaOfferta = double.Parse(q.Text.Replace(".", ""), System.Globalization.CultureInfo.InvariantCulture); }
+                }
+                result.Add(sv);
+            }
+        }
+        return result;
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
     // Utility
     // ─────────────────────────────────────────────────────────────────────────
     private static string ZoneText(List<PdfItem> items, double minX, double maxX)
@@ -521,6 +635,21 @@ public class ComplexityPrices
     public double Semplice { get; set; }
     public double Medio { get; set; }
     public double Complesso { get; set; }
+}
+
+// Una riga di «Servizi oggetto dell'Accordo» + «Prezzi» per un codice TOW. Cio' che il documento non dice resta vuoto.
+public class TowService
+{
+    public string  Id              { get; set; } = "";
+    public string? Ambito          { get; set; }
+    public string? Modalita        { get; set; }      // es. «Servizi a TASK», «Servizi a canone»
+    public string? Descrizione     { get; set; }
+    public string? Unita           { get; set; }      // es. «N. Tow», «N. Mesi»
+    public double? Quantita        { get; set; }      // fabbisogno presunto (tabella «Servizi oggetto dell'Accordo»)
+    public double? PesoEffort      { get; set; }      // % peso effort
+    public double? QuantitaOfferta { get; set; }      // quantita' della tabella «Prezzi»
+    public double? PrezzoUnitario  { get; set; }
+    public double? PrezzoTotale    { get; set; }
 }
 
 public class TowRow
