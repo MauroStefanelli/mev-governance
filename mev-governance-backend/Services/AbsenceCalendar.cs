@@ -57,18 +57,22 @@ public static class AbsenceCalendar
     }
 
     /// <summary>I totali di una risorsa in un periodo. «Disponibili» = giorni lavorativi meno tutte le assenze (anche i recuperi e il patrono, che non si lavora).</summary>
-    public record Totals(decimal Ferie, decimal Recuperi, decimal Patrono, decimal Assenze, int WorkingDays, decimal Available);
+    // «Lavorati»: le giornate segnate dall'import del foglio «Costo Team» (X e M con Source = «import»). Sono giorni LAVORATI, non assenze: non entrano in ferie, recuperi, patrono, totale ne' disponibili.
+    public record Totals(decimal Ferie, decimal Recuperi, decimal Patrono, decimal Assenze, int WorkingDays, decimal Available, decimal Worked = 0);
+    public const string ImportSource = "import";
+    public static bool IsWorkedDay(TeamAbsence a) => string.Equals(a.Source, ImportSource, StringComparison.Ordinal);
     public static Totals TotalsFor(IEnumerable<TeamAbsence> absences, DateOnly from, DateOnly to, IReadOnlyDictionary<DateOnly, string> holidays)
     {
-        decimal ferie = 0, recuperi = 0, patrono = 0;
+        decimal ferie = 0, recuperi = 0, patrono = 0, worked = 0;
         foreach (var a in absences)
         {
             if (a.Day < from || a.Day > to || !IsWorkingDay(a.Day, holidays)) continue;       // un'assenza caduta su un festivo non toglie nulla
             var kind = Find(a.Kind); if (kind == null) continue;
+            if (IsWorkedDay(a)) { worked += kind.Weight; continue; }                        // giorno lavorato (dall'import): non e' un'assenza
             if (kind.Group == "ferie") ferie += kind.Weight; else if (kind.Group == "recupero") recuperi += kind.Weight; else patrono += kind.Weight;
         }
         var working = WorkingDays(from, to, holidays); var total = ferie + recuperi + patrono;
-        return new Totals(ferie, recuperi, patrono, total, working, Math.Max(0, working - total));
+        return new Totals(ferie, recuperi, patrono, total, working, Math.Max(0, working - total), worked);
     }
 
     // ---- email: l'unico dato che lega un utente a una risorsa del Team ----

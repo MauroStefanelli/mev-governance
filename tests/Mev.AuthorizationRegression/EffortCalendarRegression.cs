@@ -76,6 +76,33 @@ public static class EffortCalendarRegression
         check(oddAgain.GetProperty("calendarDaysAdded").GetInt32() == 0 && oddAgain.GetProperty("calendarDaysRemoved").GetInt32() == 0 && Cal(odd.Id, 2026, 3).Select(a => (a.Day, a.Kind)).SequenceEqual(oddBefore), "rifare l'import con giornate decimali non rimette mano al calendario");
         check(db.TeamEfforts.AsNoTracking().Single(e => e.TeamMemberId == odd.Id && e.Month == march).AppliedDays == 12.63m, "si ricorda le giornate DEL FILE gia' applicate (12,63), non quelle messe nel calendario (12,5)");
 
+        // ---- i giorni lavorati NON sono ferie: stanno nella colonna «Lavorati» e non entrano in ferie, totale e disponibili ----
+        var annaRow = J(Abs("Admin", env.Id).Get("2026-03-01", "2026-03-31")).GetProperty("months")[0].GetProperty("rows").EnumerateArray().First(r => r.GetProperty("memberId").GetInt32() == anna).GetProperty("totals");
+        check(annaRow.GetProperty("worked").GetDecimal() == 7.5m, "marzo di Anna (7 X + 1 M create dall'import): «Lavorati» = 7,5");
+        check(annaRow.GetProperty("ferie").GetDecimal() == 0m && annaRow.GetProperty("assenze").GetDecimal() == 0m && annaRow.GetProperty("available").GetDecimal() == annaRow.GetProperty("workingDays").GetDecimal(), "e non sono ferie: «Ferie e perm.», «Totale» e «Disponibili» restano a zero assenze / tutti i giorni disponibili");
+        check(annaRow.GetProperty("recuperi").GetDecimal() == 0m && annaRow.GetProperty("patrono").GetDecimal() == 0m, "ne' recuperi ne' patrono");
+        var totalsOf = AbsenceCalendar.TotalsFor(new[] { new TeamAbsence { Day = D(2026, 3, 2), Kind = "X", Source = "import" }, new TeamAbsence { Day = D(2026, 3, 3), Kind = "M", Source = "import" }, new TeamAbsence { Day = D(2026, 3, 4), Kind = "X" }, new TeamAbsence { Day = D(2026, 3, 5), Kind = "RF" }, new TeamAbsence { Day = D(2026, 3, 6), Kind = "X", Source = "import" } }, D(2026, 3, 1), D(2026, 3, 31), holidays);
+        check(totalsOf.Worked == 2.5m && totalsOf.Ferie == 1m && totalsOf.Recuperi == 1m && totalsOf.Assenze == 2m && totalsOf.Available == 20m, "con giorni misti: 2,5 lavorati (X, M, X dell'import), 1 ferie (la X a mano), 1 recupero; assenze 2 e disponibili 22-2 = 20");
+        check(AbsenceCalendar.TotalsFor(new[] { new TeamAbsence { Day = D(2026, 3, 7), Kind = "X", Source = "import" } }, D(2026, 3, 1), D(2026, 3, 31), holidays).Worked == 0m, "un sabato non e' un giorno lavorato (come per le assenze)");
+        check(AbsenceCalendar.TotalsFor(new[] { new TeamAbsence { Day = D(2026, 3, 2), Kind = "X", Source = "IMPORT" }, new TeamAbsence { Day = D(2026, 3, 3), Kind = "X", Source = "" }, new TeamAbsence { Day = D(2026, 3, 4), Kind = "X", Source = null } }, D(2026, 3, 1), D(2026, 3, 31), holidays) is { Worked: 0m, Ferie: 3m }, "solo il marchio esatto «import» fa un giorno lavorato: vuoto, nullo o scritto diverso e' una assenza");
+        // la persona che cambia a mano una X dell'import: da quel momento e' un'assenza (ferie), non piu' un giorno lavorato
+        var firstWorked = Cal(anna, 2026, 3).First(a => a.Source == "import" && a.Kind == "X");
+        Abs("Admin", env.Id).SetDay(new TeamAbsencesController.SetRequest(anna, firstWorked.Day.ToString("yyyy-MM-dd"), "X"));
+        var afterEdit = J(Abs("Admin", env.Id).Get("2026-03-01", "2026-03-31")).GetProperty("months")[0].GetProperty("rows").EnumerateArray().First(r => r.GetProperty("memberId").GetInt32() == anna).GetProperty("totals");
+        check(afterEdit.GetProperty("worked").GetDecimal() == 6.5m && afterEdit.GetProperty("ferie").GetDecimal() == 1m && afterEdit.GetProperty("available").GetDecimal() == afterEdit.GetProperty("workingDays").GetDecimal() - 1m, "una X dell'import toccata a mano diventa una ferie: 6,5 lavorati, 1 ferie, un giorno disponibile in meno");
+        // il costo non cambia: conta X, M e P comunque, anche quelle importate
+        check(WorkedDays.Weight("X") == 1m && J(Team("Admin", env.Id).GetEfforts()).EnumerateArray().First(x => x.GetProperty("memberId").GetInt32() == anna && x.GetProperty("month").GetString() == "2026-03").GetProperty("days").GetDecimal() == 7.5m, "il costo continua a contare tutte le X, M e P (7,5 giornate): cambia solo in che colonna si vedono");
+        Abs("Admin", env.Id).SetDay(new TeamAbsencesController.SetRequest(anna, firstWorked.Day.ToString("yyyy-MM-dd"), null));
+        team.ImportCost(new TeamController.CostImportRequest(new List<CostRow> { Row("Rossi Anna", "anna@x.it", 600m, ("2026-03-01", 7.5m)) }));
+
+        // l'Excel da condividere con il cliente: i giorni lavorati non sono assenze, quindi non sommano nel totale di ogni persona
+        using (var wb = new ClosedXML.Excel.XLWorkbook(new MemoryStream(((FileContentResult)Abs("Editor", env.Id).Export("2026-03-01", "2026-03-31")).FileContents)))
+        {
+            var ws = wb.Worksheets.First(w => w.Name != "Riepilogo") ; var line = ws.RowsUsed().First(r => r.Cells().Any(c => c.GetString() == "Rossi Anna"));
+            var numbers = line.Cells().Select(c => c.GetString()).ToList();
+            check(!ws.CellsUsed().Any(c => c.GetString().Contains("7,5") && c.Address.RowNumber == line.RowNumber()), "nell'Excel per il cliente il 7,5 dei giorni lavorati non appare nella riga di Anna come assenza");
+        }
+
         // ---- una modifica manuale non si perde ----
         var kept = Cal(anna, 2026, 3).First(a => a.Kind == "X"); var moved = Cal(anna, 2026, 3).Last(a => a.Kind == "X");
         var absences = Abs("Admin", env.Id);

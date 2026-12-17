@@ -61,3 +61,11 @@ describe('il PDF da condividere con il cliente non ha mai i costi', () => {
     const raw = Buffer.from(b.doc.output('arraybuffer')).toString('latin1'); expect(raw).not.toContain('987654'); expect(raw).not.toContain('987.654');
   });
 });
+
+describe('i giorni lavorati non sono assenze: nel PDF per il cliente non c\'è nessuna colonna «Lavorati»', () => {
+  const worked = { ...data, months: data.months.map(m => ({ ...m, rows: m.rows.map(r => ({ ...r, totals: { ...r.totals, worked: 7.5 } })) })) };
+  test('il modello è identico con o senza i giorni lavorati e non li nomina', () => { expect(pdfModel(worked, { now: NOW })).toEqual(expect.objectContaining({ title: 'Ferie e permessi', fileName: pdfModel(data, { now: NOW }).fileName })); expect(JSON.stringify(pdfModel(worked, { now: NOW }).summary)).toBe(JSON.stringify(pdfModel(data, { now: NOW }).summary)); });
+  test('il PDF vero ha lo stesso numero di pagine e non contiene la parola «Lavorati»', async () => {
+    const a = await buildAbsencesPdf(data, { now: NOW }); const b = await buildAbsencesPdf(worked, { now: NOW }); expect(b.doc.getNumberOfPages()).toBe(a.doc.getNumberOfPages()); expect(Buffer.from(b.doc.output('arraybuffer')).toString('latin1')).not.toContain('Lavorati');
+  });
+});

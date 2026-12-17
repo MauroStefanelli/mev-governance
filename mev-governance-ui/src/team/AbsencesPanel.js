@@ -116,7 +116,7 @@ function CostOverview({ overview, areas }) {
 function MonthGrid({ month, data, onCell, pending }) {
   const today = todayIn(month);
   const showCost = hasCosts(data);          // la colonna del costo la vede solo chi riceve i costi dal server (Admin e SuperAdmin)
-  const extra = showCost ? 1 : 0;
+  const extra = 1 + (showCost ? 1 : 0);     // «Lavorati» c'e' per tutti; il costo solo per chi lo riceve
   const myId = mineMemberId(data);
   const { mine, groups } = useMemo(() => groupRows(month.rows, myId), [month, myId]);
   // Una riga del calendario. La mia riga (se posso modificare solo quella) e' evidenziata; per il resto e' uguale alle altre.
@@ -130,7 +130,7 @@ function MonthGrid({ month, data, onCell, pending }) {
               if (!canEditRow(data, row.memberId) || off) return <td key={d.day} className={classes} style={style} title={label}>{kind ? kind.code : d.holiday ? 'F' : ''}{kind || d.holiday ? <span className="abs-sr">{label}</span> : null}</td>;
               return <td key={d.day} className={classes} style={style}><button type="button" aria-label={label} title={label} disabled={!!pending} onClick={() => onCell(row, month, d.day, code)}>{kind ? kind.code : ''}</button></td>;
             })}
-            <td className="abs-t">{days(row.totals.ferie)}</td><td className="abs-t">{days(row.totals.recuperi)}</td><td className="abs-t">{days(row.totals.patrono)}</td><td className="abs-t is-strong">{days(row.totals.assenze)}</td><td className="abs-t is-strong">{days(row.totals.available, { dash: false })}</td>{showCost && <CostCell value={costOf(data, row.memberId, month)} />}
+            <td className="abs-t">{days(row.totals.ferie)}</td><td className="abs-t">{days(row.totals.recuperi)}</td><td className="abs-t">{days(row.totals.patrono)}</td><td className="abs-t is-strong">{days(row.totals.assenze)}</td><td className="abs-t is-strong">{days(row.totals.available, { dash: false })}</td><td className="abs-t abs-worked" title="Giorni lavorati (dal foglio «Costo Team»): non sono ferie e non tolgono giorni disponibili">{days(row.totals.worked)}</td>{showCost && <CostCell value={costOf(data, row.memberId, month)} />}
           </tr>;
   return <section className="abs-month" id={monthId(month)} tabIndex={-1} aria-label={month.label}>
     <h3>{month.label} <span className="abs-muted">· {month.workingDays} giorni lavorativi</span></h3>
@@ -138,7 +138,7 @@ function MonthGrid({ month, data, onCell, pending }) {
       <thead>
         <tr><th rowSpan={2} className="abs-name">Risorsa</th>
           {month.days.map(d => <th key={d.day} scope="col" className={`abs-d${d.holiday ? ' is-holiday' : d.weekend ? ' is-weekend' : ''}${today === d.day ? ' is-today' : ''}`} title={d.holiday || undefined}>{d.day}</th>)}
-          <th rowSpan={2} className="abs-tot" title="Giorni di ferie e permessi (mezze giornate = 0,5)">Ferie e perm.</th><th rowSpan={2} className="abs-tot" title="Recupero PIP e recupero ferie">Recuperi</th><th rowSpan={2} className="abs-tot" title="Santo Patrono">Patrono</th><th rowSpan={2} className="abs-tot is-strong" title="Ferie, recuperi e patrono insieme">Totale</th><th rowSpan={2} className="abs-tot is-strong" title="Giorni lavorativi meno le assenze">Disponibili</th>{showCost && <th rowSpan={2} className="abs-tot abs-cost" title="Costo del mese: giornate lavorate × COR della risorsa (dal foglio «Costo Team»). Lo vedono solo Admin e SuperAdmin.">Costo (gg × COR)</th>}</tr>
+          <th rowSpan={2} className="abs-tot" title="Giorni di ferie e permessi (mezze giornate = 0,5)">Ferie e perm.</th><th rowSpan={2} className="abs-tot" title="Recupero PIP e recupero ferie">Recuperi</th><th rowSpan={2} className="abs-tot" title="Santo Patrono">Patrono</th><th rowSpan={2} className="abs-tot is-strong" title="Ferie, recuperi e patrono insieme">Totale</th><th rowSpan={2} className="abs-tot is-strong" title="Giorni lavorativi meno le assenze">Disponibili</th><th rowSpan={2} className="abs-tot abs-worked" title="Giorni lavorati (dal foglio «Costo Team»): non sono ferie e non tolgono giorni disponibili">Lavorati</th>{showCost && <th rowSpan={2} className="abs-tot abs-cost" title="Costo del mese: giornate lavorate × COR della risorsa (dal foglio «Costo Team»). Lo vedono solo Admin e SuperAdmin.">Costo (gg × COR)</th>}</tr>
         <tr>{month.days.map(d => <th key={d.day} scope="col" className={`abs-w${d.holiday ? ' is-holiday' : d.weekend ? ' is-weekend' : ''}`} aria-hidden="true">{d.weekday}</th>)}</tr>
       </thead>
       <tbody>

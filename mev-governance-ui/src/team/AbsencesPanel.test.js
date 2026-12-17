@@ -52,7 +52,7 @@ test('un clic inserisce il tipo scelto (di default giorno intero) e la griglia s
 test('si sceglie il pennello «Mattina» e un clic inserisce M, che pesa mezza giornata nei totali', async () => {
   mount(); await waitGrid(); fireEvent.click(within(screen.getByLabelText('Legenda e pennello')).getByRole('button', { name: /Mattina/ })); fireEvent.click(cellOf('Anna Rossi', weekday));
   await waitFor(() => expect(service.setAbsenceDay).toHaveBeenCalledWith(1, expect.any(String), 'M')); await waitFor(() => expect(cellOf('Anna Rossi', weekday)).toHaveTextContent('M'));
-  const row = cellOf('Anna Rossi', weekday).closest('tr'); expect(within(row).getAllByRole('cell').slice(-5).map(c => c.textContent)).toEqual(['0,5', '–', '–', '0,5', '19,5']);
+  const row = cellOf('Anna Rossi', weekday).closest('tr'); expect(within(row).getAllByRole('cell').slice(-6).map(c => c.textContent)).toEqual(['0,5', '–', '–', '0,5', '19,5', '–']);       // ferie, recuperi, patrono, totale, disponibili, lavorati
 });
 test('un secondo clic con lo stesso tipo lo toglie, e con la gomma si toglie qualunque tipo', async () => {
   cells = { 1: { [weekday]: 'X', [nextWeekday]: 'P' } }; mount(); await waitGrid();
@@ -285,7 +285,7 @@ describe('colonna «Costo (gg × COR)» in fondo alla riga, solo per Admin e Sup
     expect(within(box).getByLabelText(/Costo totale/).textContent.replace(/\s/g, ' ')).toMatch(/4\.500,00/); expect(box).toHaveTextContent('11,5 giornate lavorate'); expect(box).toHaveTextContent('2 risorse · tutti gli ambiti'); expect(box).toHaveTextContent('1 mese senza COR (costo non calcolato)');
   });
   test('la colonna è l\'ultima di ogni riga (dopo Disponibili) e i titoli di gruppo la coprono', async () => {
-    costs = { rows: [{ memberId: 1, month: nowKey(), days: 2, cost: 100 }] }; await openMonth(); const section = month(); const headers = [...section.querySelectorAll('thead tr')[0].querySelectorAll('th')].map(h => h.textContent); expect(headers.at(-1)).toBe('Costo (gg × COR)'); expect(headers.at(-2)).toBe('Disponibili');
+    costs = { rows: [{ memberId: 1, month: nowKey(), days: 2, cost: 100 }] }; await openMonth(); const section = month(); const headers = [...section.querySelectorAll('thead tr')[0].querySelectorAll('th')].map(h => h.textContent); expect(headers.at(-1)).toBe('Costo (gg × COR)'); expect(headers.at(-2)).toBe('Lavorati'); expect(headers.at(-3)).toBe('Disponibili');
     const cellsInRow = [...section.querySelectorAll('tbody tr')].find(r => r.querySelector('td.abs-cost')).querySelectorAll('th,td').length; expect(Number(section.querySelector('tr.abs-group th').getAttribute('colspan'))).toBe(cellsInRow);
   });
   test('chi non riceve i costi (Editor, Client...) non ha la colonna, né il riquadro, né il COR', async () => {
@@ -348,5 +348,23 @@ describe('Ambiti: scegliere le risorse da vedere', () => {
   test('cambiando periodo una scelta di ambito che non esiste più viene lasciata cadere (non resta una tabella vuota)', async () => {
     await show(); pick('SDA'); service.getAbsences.mockImplementation(async (from, to) => ({ from, to, contract: 'C', kinds, months: [{ ...monthFor(2026, 3), rows: [{ ...monthFor(2026, 3).rows[0], memberId: 1, name: 'Anna Rossi', ambito: 'MLC' }] }], customHolidays: [], canEdit, me })); fireEvent.click(screen.getByRole('button', { name: 'Periodo precedente' }));
     await waitFor(() => expect(trigger()).toHaveTextContent('Tutti gli ambiti')); expect(names()).toEqual(['Anna Rossi']);
+  });
+});
+
+describe('giorni lavorati: una colonna a parte, non sono ferie', () => {
+  const nowMonth = () => { const now = new Date(); return { y: now.getFullYear(), m: now.getMonth() + 1 }; };
+  const open = async () => { render(<AbsencesPanel ambienteId={1} members={members} onUnauthorized={() => {}} />); await waitFor(() => expect(monthSections().length).toBeGreaterThan(0)); return monthSections()[0]; };
+  test('c\'è la colonna «Lavorati», per tutti, dopo «Disponibili» (e prima del costo)', async () => {
+    const section = await open(); const headers = [...section.querySelectorAll('thead tr')[0].querySelectorAll('th')].map(h => h.textContent); expect(headers.indexOf('Lavorati')).toBe(headers.indexOf('Disponibili') + 1); expect(headers.indexOf('Lavorati')).toBe(headers.length - 1);
+  });
+  test('un giorno lavorato è nella colonna «Lavorati» e NON in «Ferie e perm.», «Totale» e «Disponibili»', async () => {
+    service.getAbsences.mockImplementation(async (from, to) => { const [fy, fm] = from.split('-').map(Number); const m = monthFor(fy, fm); m.rows[0] = { ...m.rows[0], totals: { ferie: 1, recuperi: 0, patrono: 0, assenze: 1, workingDays: 20, available: 19, worked: 7.5 } }; return { from, to, contract: 'C', kinds, months: [m], customHolidays: [], canEdit, me }; });
+    const section = await open(); const row = within(section).getByText('Anna Rossi').closest('tr'); expect(within(row).getAllByRole('cell').slice(-6).map(c => c.textContent)).toEqual(['1', '–', '–', '1', '19', '7,5']);
+  });
+  test('se il server non manda i lavorati (server vecchio) la colonna è vuota e non si rompe niente', async () => {
+    const section = await open(); const row = within(section).getByText('Anna Rossi').closest('tr'); expect(within(row).getAllByRole('cell').slice(-1)[0].textContent).toBe('–');
+  });
+  test('i titoli di gruppo coprono anche la colonna «Lavorati»', async () => {
+    const section = await open(); const cellsInRow = section.querySelector('tbody tr:not(.abs-group)').querySelectorAll('th,td').length; expect(Number(section.querySelector('tr.abs-group th').getAttribute('colspan'))).toBe(cellsInRow);
   });
 });
