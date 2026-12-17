@@ -161,7 +161,7 @@ describe('Gestione Team: il manuale dipende da chi lo legge', () => {
     ['Costo al giorno', 'Costo al mese', 'Risorse attive', 'Team Destaffato', 'Nuovo membro', 'Modifica membro', 'ADRC', 'COR (€)', 'Accesso all’app', 'Crea account', 'Importa Excel', 'Importa dal file Ferie', 'Elimina risorsa', 'GRADE'].forEach(word => expect(text).not.toContain(word));
   });
   test.each(OTHERS)('%s legge che modifica solo la sua riga, che la trova per prima e che la scheda Risorse non è per lui', role => {
-    const text = textOf('team', role); expect(text).toContain('Puoi modificare solo la tua riga'); expect(text).toContain('La mia riga'); expect(text).toContain('riservata agli amministratori'); expect(text).toContain('«⬇ Excel»');
+    const text = textOf('team', role); expect(text).toContain('Puoi modificare solo la tua riga'); expect(text).toContain('La mia riga'); expect(text).toContain('riservata agli amministratori'); expect(text).toContain('«Excel» nel menu «Esporta»');
     expect(text).not.toContain('Apri la scheda «Gestione Presenze» in alto'); expect(text).not.toContain('Admin e SuperAdmin modificano tutte le righe'); expect(text).not.toContain('tu non spunti'.slice(0, 0) + 'Le festività nazionali sono calcolate (anche la Pasquetta); quelle in più, come il patrono della sede o un ponte, le aggiungi con');
   });
   test('l\'amministratore non legge le frasi scritte per chi modifica solo la sua riga', () => {

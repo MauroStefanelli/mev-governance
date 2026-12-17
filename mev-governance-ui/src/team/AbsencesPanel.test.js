@@ -2,6 +2,7 @@ import React from 'react';
 import { render, screen, fireEvent, within, waitFor, cleanup } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import AbsencesPanel from './AbsencesPanel';
+import { useTool, hasTool, menuItem } from './menuHelpers';
 import * as service from '../services/mevService';
 
 jest.mock('../services/mevService', () => ({ fillWorkDays: jest.fn(), convertImportedDays: jest.fn(), getAbsences: jest.fn(), setAbsenceDay: jest.fn(), setAbsenceRange: jest.fn(), addTeamHoliday: jest.fn(), deleteTeamHoliday: jest.fn(), downloadAbsencesExcel: jest.fn(), previewAbsenceImport: jest.fn(), applyAbsenceImport: jest.fn() }));
@@ -68,8 +69,8 @@ test('i giorni di fine settimana e le festività non sono cliccabili', async () 
 });
 test('chi non può modificare vede tutto ma nessuna cella è un tasto e non ci sono azioni di scrittura', async () => {
   canEdit = false; cells = { 1: { [weekday]: 'X' } }; mount(); await waitGrid();
-  expect(screen.queryByRole('button', { name: /Inserisci un periodo/ })).toBeNull(); expect(screen.queryByRole('button', { name: /Importa dal file Ferie/ })).toBeNull(); expect(screen.queryByRole('button', { name: /^Anna Rossi, \d+ / })).toBeNull();
-  expect(screen.getByText(new RegExp(`Anna Rossi, ${weekday} .*Giorno intero`))).toBeInTheDocument(); expect(screen.getByRole('button', { name: /⬇ Excel/ })).toBeEnabled(); expect(screen.getByRole('button', { name: /⬇ PDF/ })).toBeEnabled(); expect(screen.queryByText('Gomma')).toBeNull();
+  expect(hasTool('Inserisci un periodo')).toBe(false); expect(hasTool('Importa dal file Ferie')).toBe(false); expect(screen.queryByRole('button', { name: /^Anna Rossi, \d+ / })).toBeNull();
+  expect(screen.getByText(new RegExp(`Anna Rossi, ${weekday} .*Giorno intero`))).toBeInTheDocument(); expect(menuItem('Excel')).toBeEnabled(); expect(menuItem('PDF')).toBeEnabled(); expect(screen.queryByText('Gomma')).toBeNull();
 });
 test('se il salvataggio fallisce il messaggio del server è mostrato e la griglia non cambia', async () => {
   service.setAbsenceDay.mockRejectedValueOnce(new Error('Il giorno è un sabato, una domenica o un festivo: non si inseriscono assenze.'));
@@ -95,14 +96,14 @@ test('una fine prima dell’inizio viene corretta con un avviso', async () => {
   mount(); await waitGrid(); fireEvent.change(screen.getByLabelText('Fine: anno'), { target: { value: String(now.getFullYear() - 1) } }); expect(await screen.findByText(/prima dell’inizio/)).toBeInTheDocument();
 });
 test('«Inserisci un periodo» manda risorsa, date e tipo, e racconta cosa è successo', async () => {
-  mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: /Inserisci un periodo/ })); const dialog = screen.getByRole('dialog', { name: 'Inserisci un periodo' });
+  mount(); await waitGrid(); useTool('Inserisci un periodo'); const dialog = screen.getByRole('dialog', { name: 'Inserisci un periodo' });
   fireEvent.change(within(dialog).getByLabelText('Risorsa'), { target: { value: '2' } }); fireEvent.change(within(dialog).getByLabelText('Dal'), { target: { value: '2026-08-03' } }); fireEvent.change(within(dialog).getByLabelText('Al'), { target: { value: '2026-08-14' } });
   fireEvent.change(within(dialog).getByLabelText('Tipo'), { target: { value: 'X' } }); fireEvent.click(within(dialog).getByRole('button', { name: 'Inserisci' }));
   await waitFor(() => expect(service.setAbsenceRange).toHaveBeenCalledWith(2, '2026-08-03', '2026-08-14', 'X', false));
   expect(await within(dialog).findByText(/5 giorni inseriti/)).toHaveTextContent('1 già presenti lasciati come erano'); expect(dialog).toHaveTextContent('2 saltati (fine settimana o festività)');
 });
 test('nel periodo, «Sostituisci» e «Togli» arrivano al server nel modo giusto, e una fine prima dell’inizio blocca il tasto', async () => {
-  mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: /Inserisci un periodo/ })); const dialog = screen.getByRole('dialog');
+  mount(); await waitGrid(); useTool('Inserisci un periodo'); const dialog = screen.getByRole('dialog');
   fireEvent.change(within(dialog).getByLabelText('Dal'), { target: { value: '2026-08-10' } }); fireEvent.change(within(dialog).getByLabelText('Al'), { target: { value: '2026-08-12' } });
   fireEvent.click(within(dialog).getByLabelText(/Sostituisci le assenze già presenti/)); fireEvent.click(within(dialog).getByRole('button', { name: 'Inserisci' })); await waitFor(() => expect(service.setAbsenceRange).toHaveBeenLastCalledWith(1, '2026-08-10', '2026-08-12', 'X', true));
   service.setAbsenceRange.mockResolvedValueOnce({ set: 0, removed: 3, skippedNonWorking: 0, keptExisting: 0 }); fireEvent.change(within(dialog).getByLabelText('Tipo'), { target: { value: '__eraser__' } }); fireEvent.click(within(dialog).getByRole('button', { name: 'Togli' }));
@@ -124,13 +125,13 @@ test('«Aggiungi» una festività resta spento finché mancano data e nome, e un
   fireEvent.click(within(dialog).getByRole('button', { name: 'Aggiungi' })); expect(await within(dialog).findByRole('alert')).toHaveTextContent('già una festività nazionale');
 });
 test('«Excel» scarica dal server il periodo mostrato; «PDF» costruisce il documento dai dati già a schermo', async () => {
-  mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: /⬇ Excel/ })); await waitFor(() => expect(service.downloadAbsencesExcel).toHaveBeenCalledWith(expect.stringMatching(/^\d{4}-\d{2}-01$/), expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/)));
-  expect(await screen.findByText('Excel scaricato.')).toBeInTheDocument(); fireEvent.click(screen.getByRole('button', { name: /⬇ PDF/ })); await waitFor(() => expect(downloadAbsencesPdf).toHaveBeenCalledTimes(1));
+  mount(); await waitGrid(); useTool('Excel'); await waitFor(() => expect(service.downloadAbsencesExcel).toHaveBeenCalledWith(expect.stringMatching(/^\d{4}-\d{2}-01$/), expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/)));
+  expect(await screen.findByText('Excel scaricato.')).toBeInTheDocument(); useTool('PDF'); await waitFor(() => expect(downloadAbsencesPdf).toHaveBeenCalledTimes(1));
   expect(downloadAbsencesPdf.mock.calls[0][0].contract).toBe('4490015980'); expect(downloadAbsencesPdf.mock.calls[0][0].months).toHaveLength(1); expect(await screen.findByText('PDF scaricato.')).toBeInTheDocument();
 });
 test('un errore di esportazione è mostrato e i pulsanti tornano attivi', async () => {
-  service.downloadAbsencesExcel.mockRejectedValueOnce(new Error('Esportazione non riuscita (500)')); mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: /⬇ Excel/ }));
-  expect(await screen.findByRole('alert')).toHaveTextContent('Esportazione non riuscita'); await waitFor(() => expect(screen.getByRole('button', { name: /⬇ Excel/ })).toBeEnabled());
+  service.downloadAbsencesExcel.mockRejectedValueOnce(new Error('Esportazione non riuscita (500)')); mount(); await waitGrid(); useTool('Excel');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Esportazione non riuscita'); await waitFor(() => expect(menuItem('Excel')).toBeEnabled());
 });
 test('un 401 avvisa l’app (sessione scaduta) invece di mostrare un errore', async () => {
   const unauthorized = jest.fn(); service.getAbsences.mockRejectedValueOnce(new Error('401')); render(<AbsencesPanel ambienteId={1} members={members} onUnauthorized={unauthorized} />); await waitFor(() => expect(unauthorized).toHaveBeenCalled()); expect(screen.queryByRole('alert')).toBeNull();
@@ -150,21 +151,22 @@ test('cambiando contratto (ambiente) la griglia si ricarica', async () => {
 test('un 401 durante un salvataggio o un export avvisa l’app, senza mostrare un errore', async () => {
   const unauthorized = jest.fn(); service.setAbsenceDay.mockRejectedValueOnce(new Error('401')); render(<AbsencesPanel ambienteId={1} members={members} onUnauthorized={unauthorized} />); await waitGrid();
   fireEvent.click(cellOf('Anna Rossi', weekday)); await waitFor(() => expect(unauthorized).toHaveBeenCalledTimes(1)); expect(screen.queryByRole('alert')).toBeNull();
-  service.downloadAbsencesExcel.mockRejectedValueOnce(new Error('401')); fireEvent.click(screen.getByRole('button', { name: /⬇ Excel/ })); await waitFor(() => expect(unauthorized).toHaveBeenCalledTimes(2)); expect(screen.queryByRole('alert')).toBeNull();
+  service.downloadAbsencesExcel.mockRejectedValueOnce(new Error('401')); useTool('Excel'); await waitFor(() => expect(unauthorized).toHaveBeenCalledTimes(2)); expect(screen.queryByRole('alert')).toBeNull();
 });
 test('l’Excel è del periodo MOSTRATO: dal primo giorno del primo mese all’ultimo dell’ultimo', async () => {
   mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Trimestre' })); await waitFor(() => expect(monthSections()).toHaveLength(3));
-  fireEvent.click(screen.getByRole('button', { name: /⬇ Excel/ })); await waitFor(() => expect(service.downloadAbsencesExcel).toHaveBeenCalled());
+  useTool('Excel'); await waitFor(() => expect(service.downloadAbsencesExcel).toHaveBeenCalled());
   const [from, to] = service.downloadAbsencesExcel.mock.calls[0]; const shown = service.getAbsences.mock.calls.at(-1); expect([from, to]).toEqual(shown); expect(from).toMatch(/-01$/); expect(Number(to.slice(8))).toBeGreaterThanOrEqual(28);
   expect((Number(to.slice(0, 4)) * 12 + Number(to.slice(5, 7))) - (Number(from.slice(0, 4)) * 12 + Number(from.slice(5, 7))) + 1).toBe(3);
 });
 test('il PDF è costruito con i dati del periodo mostrato, non con un altro', async () => {
-  mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Semestre' })); await waitFor(() => expect(monthSections()).toHaveLength(6)); fireEvent.click(screen.getByRole('button', { name: /⬇ PDF/ }));
+  mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Semestre' })); await waitFor(() => expect(monthSections()).toHaveLength(6)); useTool('PDF');
   await waitFor(() => expect(downloadAbsencesPdf).toHaveBeenCalled()); expect(downloadAbsencesPdf.mock.calls[0][0].months).toHaveLength(6); expect(downloadAbsencesPdf.mock.calls[0][0].from).toBe(service.getAbsences.mock.calls.at(-1)[0]);
 });
 test('mentre prepara un export i due tasti sono spenti, così non se ne avviano due insieme', async () => {
-  let release; service.downloadAbsencesExcel.mockImplementationOnce(() => new Promise(resolve => { release = resolve; })); mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: /⬇ Excel/ }));
-  await waitFor(() => expect(screen.getByRole('button', { name: /Preparo…/ })).toBeDisabled()); expect(screen.getByRole('button', { name: /⬇ PDF/ })).toBeDisabled(); release(); await waitFor(() => expect(screen.getByRole('button', { name: /⬇ PDF/ })).toBeEnabled());
+  let release; service.downloadAbsencesExcel.mockImplementationOnce(() => new Promise(resolve => { release = resolve; })); mount(); await waitGrid(); useTool('Excel');
+  await waitFor(() => expect(menuItem('PDF')).toBeDisabled()); const busyMenu = screen.getByRole('menu', { name: 'Esporta' }); expect(within(busyMenu).getByRole('menuitem', { name: /^Preparo…/ })).toBeDisabled();      // la voce «Excel» diventa «Preparo…» finché lavora
+  expect(screen.getByRole('button', { name: /Preparo…/, expanded: true })).toBeInTheDocument(); release(); await waitFor(() => expect(menuItem('PDF')).toBeEnabled());
 });
 test('cambiare contratto (nuovo ambienteId, stesse date) rifà la richiesta al server e mostra i dati del nuovo contratto', async () => {
   const unauthorized = jest.fn();                                         // la STESSA funzione: l'unica cosa che cambia e' il contratto (come nell'app vera)
@@ -205,11 +207,12 @@ describe('ognuno modifica le proprie ferie (riconosciuto dall’email)', () => {
   });
   test('ho la legenda con il tipo da inserire e la gomma, ma non gli strumenti degli amministratori', async () => {
     canEdit = false; me = { memberId: 1, name: 'Anna Rossi', status: 'ok' }; mount(); await waitGrid();
-    expect(within(screen.getByLabelText('Legenda e pennello')).getByRole('button', { name: /Gomma/ })).toBeInTheDocument(); expect(screen.getByRole('button', { name: /Inserisci un periodo/ })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Importa dal file Ferie/ })).toBeNull();
+    expect(within(screen.getByLabelText('Legenda e pennello')).getByRole('button', { name: /Gomma/ })).toBeInTheDocument(); expect(hasTool('Inserisci un periodo')).toBe(true);
+    expect(hasTool('Riempi con L')).toBe(false); expect(screen.queryByRole('button', { name: /Importa e converti/ })).toBeNull();      // «Riempi con L» e il menu «Importa e converti» sono solo di Admin e SuperAdmin
+    expect(hasTool('Importa dal file Ferie')).toBe(false);
   });
   test('«Inserisci un periodo» mi propone soltanto me stessa', async () => {
-    canEdit = false; me = { memberId: 1, name: 'Anna Rossi', status: 'ok' }; mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: /Inserisci un periodo/ }));
+    canEdit = false; me = { memberId: 1, name: 'Anna Rossi', status: 'ok' }; mount(); await waitGrid(); useTool('Inserisci un periodo');
     expect([...within(screen.getByRole('dialog')).getByLabelText('Risorsa').querySelectorAll('option')].map(o => o.textContent)).toEqual(['Anna Rossi']);
   });
   test('le festività non le posso aggiungere né togliere', async () => {
@@ -223,7 +226,7 @@ describe('ognuno modifica le proprie ferie (riconosciuto dall’email)', () => {
     ['no-user', /Non riesco a riconoscere il tuo account/],
   ])('se non posso modificare (%s) la pagina dice perché e nessuna cella è un tasto', async (status, text) => {
     canEdit = false; me = { memberId: null, name: null, status }; mount(); await waitGrid(); expect(await screen.findByText(text)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^(Anna Rossi|Luca Verdi), \d+ / })).toBeNull(); expect(screen.queryByRole('button', { name: /Inserisci un periodo/ })).toBeNull(); expect(within(screen.getByLabelText('Legenda e pennello')).queryByRole('button', { name: /Gomma/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^(Anna Rossi|Luca Verdi), \d+ / })).toBeNull(); expect(hasTool('Inserisci un periodo')).toBe(false); expect(within(screen.getByLabelText('Legenda e pennello')).queryByRole('button', { name: /Gomma/ })).toBeNull();
   });
   test('un amministratore non vede messaggi sul collegamento e modifica tutte le righe', async () => {
     canEdit = true; me = { memberId: null, name: null, status: 'no-match' }; mount(); await waitGrid(); expect(screen.queryByText(/Non trovo una risorsa del Team/)).toBeNull(); expect(cellOf('Anna Rossi', weekday)).toBeInTheDocument(); expect(cellOf('Luca Verdi', weekday)).toBeInTheDocument();
@@ -243,7 +246,7 @@ describe('la mia riga è la prima e si vede', () => {
     expect(first).toHaveClass('abs-row-mine'); expect(within(first).getByText('tu')).toBeInTheDocument(); expect(first).toHaveAccessibleName('Luca Verdi: la tua riga'); expect(screen.getByText('La mia riga').closest('tr')).toHaveClass('abs-group-mine');
   });
   test('l\'intestazione «La mia riga» precede la mia riga e le altre restano raggruppate per ambito', async () => {
-    canEdit = false; me = { memberId: 2, name: 'Luca Verdi', status: 'ok' }; mount(); await waitGrid(); const all = screen.getAllByRole('row').map(r => r.textContent.slice(0, 22));
+    canEdit = false; me = { memberId: 2, name: 'Luca Verdi', status: 'ok' }; mount(); await waitGrid(); const all = screen.getAllByRole('row').map(r => r.textContent.replace(/^[▸▾]/, '').slice(0, 22));
     expect(all.findIndex(t => t.startsWith('La mia riga'))).toBeLessThan(all.findIndex(t => t.startsWith('Luca Verdi'))); expect(all.findIndex(t => t.startsWith('Luca Verdi'))).toBeLessThan(all.findIndex(t => t.startsWith('Collaudo')));
     expect(screen.getAllByText('Collaudo').length).toBeGreaterThan(0);
   });
@@ -334,7 +337,7 @@ describe('Ambiti: scegliere le risorse da vedere', () => {
     const rows = [...screen.getByRole('region', { name: 'Riepilogo del periodo' }).querySelectorAll('tbody tr')]; expect(rows.map(r => r.querySelector('th').textContent)).toEqual(['Luca Verdi']);
   });
   test('«Inserisci un periodo» offre solo le risorse degli ambiti scelti', async () => {
-    await show(); pick('SDA'); fireEvent.click(screen.getByRole('button', { name: /Inserisci un periodo/ })); const select = within(screen.getByRole('dialog')).getByLabelText('Risorsa'); expect([...select.querySelectorAll('option')].map(o => o.textContent).filter(Boolean)).toEqual(['Luca Verdi']);
+    await show(); pick('SDA'); useTool('Inserisci un periodo'); const select = within(screen.getByRole('dialog')).getByLabelText('Risorsa'); expect([...select.querySelectorAll('option')].map(o => o.textContent).filter(Boolean)).toEqual(['Luca Verdi']);
   });
   test('per l\'Admin il riquadro dei totali segue gli ambiti scelti (e dice quali)', async () => {
     costs = { rows: [{ memberId: 1, month: nowKey(), days: 10, cost: 1000 }, { memberId: 2, month: nowKey(), days: 5, cost: 600 }] }; await show(); const box = () => screen.getByRole('region', { name: /Totale del mese: giornate lavorate e costo/ });
@@ -461,9 +464,9 @@ describe('giorni di lavoro L, LM, LP: si inseriscono come gli altri tipi', () =>
 describe('X → L: da X, M e P dell\'import ai giorni di lavoro', () => {
   const people = [{ memberId: 1, name: 'Anna Rossi', x: 7, m: 1, p: 0, days: 7.5 }, { memberId: 2, name: 'Luca Verdi', x: 3, m: 0, p: 1, days: 3.5 }];
   const info = { applied: false, rows: 12, days: 11, people, keptAsHoliday: 4 };
-  const open = async () => { mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'X → L' })); return screen.findByRole('dialog', { name: 'Da X a giorni di lavoro' }); };
+  const open = async () => { mount(); await waitGrid(); useTool('X → L'); return screen.findByRole('dialog', { name: 'Da X a giorni di lavoro' }); };
   test('il pulsante c\'è solo per chi può modificare tutto (Admin e SuperAdmin)', async () => {
-    mount(); await waitGrid(); expect(screen.getByRole('button', { name: 'X → L' })).toBeInTheDocument(); cleanup(); canEdit = false; mount(); await waitGrid(); expect(screen.queryByRole('button', { name: 'X → L' })).toBeNull();
+    mount(); await waitGrid(); expect(hasTool('X → L')).toBe(true); cleanup(); canEdit = false; mount(); await waitGrid(); expect(hasTool('X → L')).toBe(false);
   });
   test('si apre guardando cosa cambierebbe, senza scrivere niente: quante righe, quante giornate, per chi', async () => {
     service.convertImportedDays.mockResolvedValue(info); const dialog = await open(); await within(dialog).findByText(/giorni diventano giorni di lavoro/); expect(service.convertImportedDays).toHaveBeenCalledTimes(1); expect(service.convertImportedDays).toHaveBeenCalledWith(false);
@@ -498,16 +501,16 @@ describe('X → L: da X, M e P dell\'import ai giorni di lavoro', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Converti 12 giorni' })); expect(await within(dialog).findByText(/Fatto:/)).toBeInTheDocument();
   });
   test('un 401 avvisa l\'app (sessione scaduta)', async () => {
-    const onUnauthorized = jest.fn(); service.convertImportedDays.mockRejectedValue(new Error('401')); render(<AbsencesPanel ambienteId={1} members={members} onUnauthorized={onUnauthorized} />); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'X → L' })); await waitFor(() => expect(onUnauthorized).toHaveBeenCalled());
+    const onUnauthorized = jest.fn(); service.convertImportedDays.mockRejectedValue(new Error('401')); render(<AbsencesPanel ambienteId={1} members={members} onUnauthorized={onUnauthorized} />); await waitGrid(); useTool('X → L'); await waitFor(() => expect(onUnauthorized).toHaveBeenCalled());
   });
 });
 
 describe('Riempi con L: i giorni vuoti del periodo diventano giorni di lavoro', () => {
   const people = [{ memberId: 1, name: 'Anna Rossi', days: 17, cost: 1700 }, { memberId: 2, name: 'Luca Verdi', days: 10, cost: null }];
   const info = { applied: false, rows: 27, cost: 1700, people, withoutCor: ['Luca Verdi'], outsideOrganico: 12 };
-  const open = async () => { mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Riempi con L' })); return screen.findByRole('dialog', { name: 'Riempi i giorni vuoti con L' }); };
+  const open = async () => { mount(); await waitGrid(); useTool('Riempi con L'); return screen.findByRole('dialog', { name: 'Riempi i giorni vuoti con L' }); };
   test('il pulsante c\'è solo per chi può modificare tutto', async () => {
-    mount(); await waitGrid(); expect(screen.getByRole('button', { name: 'Riempi con L' })).toBeInTheDocument(); cleanup(); canEdit = false; mount(); await waitGrid(); expect(screen.queryByRole('button', { name: 'Riempi con L' })).toBeNull();
+    mount(); await waitGrid(); expect(hasTool('Riempi con L')).toBe(true); cleanup(); canEdit = false; mount(); await waitGrid(); expect(hasTool('Riempi con L')).toBe(false);
   });
   test('si apre con l\'anteprima del periodo che si sta guardando, senza scrivere: righe, risorse, costo', async () => {
     service.fillWorkDays.mockResolvedValue(info); const dialog = await open(); await within(dialog).findByText(/giorni diventano L/);
@@ -539,7 +542,7 @@ describe('Riempi con L: i giorni vuoti del periodo diventano giorni di lavoro', 
     const busy = within(dialog).getByRole('button', { name: 'Inserisco…' }); expect(busy).toBeDisabled(); expect(within(dialog).getByRole('button', { name: 'Annulla' })).toBeDisabled(); fireEvent.click(busy); expect(service.fillWorkDays.mock.calls.filter(c => c[2] === true)).toHaveLength(1); release(); expect(await within(dialog).findByText(/Fatto:/)).toBeInTheDocument();
   });
   test('un 401 avvisa l\'app', async () => {
-    const onUnauthorized = jest.fn(); service.fillWorkDays.mockRejectedValue(new Error('401')); render(<AbsencesPanel ambienteId={1} members={members} onUnauthorized={onUnauthorized} />); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Riempi con L' })); await waitFor(() => expect(onUnauthorized).toHaveBeenCalled());
+    const onUnauthorized = jest.fn(); service.fillWorkDays.mockRejectedValue(new Error('401')); render(<AbsencesPanel ambienteId={1} members={members} onUnauthorized={onUnauthorized} />); await waitGrid(); useTool('Riempi con L'); await waitFor(() => expect(onUnauthorized).toHaveBeenCalled());
   });
 });
 
@@ -553,25 +556,141 @@ describe('Data Ingresso ricavata dal primo giorno di lavoro: la tabella Risorse 
     expect(onMembersChanged).not.toHaveBeenCalled();
   });
   test('un periodo inserito (Inserisci un periodo) che scrive una data fa ricaricare le risorse', async () => {
-    service.setAbsenceRange.mockResolvedValue({ set: 3, removed: 0, skippedNonWorking: 0, keptExisting: 0, entryDatesSet: 2 }); mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: /Inserisci un periodo/ })); const dialog = await screen.findByRole('dialog'); fireEvent.click(within(dialog).getByRole('button', { name: /^(Inserisci|Applica|Salva)/ }));
+    service.setAbsenceRange.mockResolvedValue({ set: 3, removed: 0, skippedNonWorking: 0, keptExisting: 0, entryDatesSet: 2 }); mount(); await waitGrid(); useTool('Inserisci un periodo'); const dialog = await screen.findByRole('dialog'); fireEvent.click(within(dialog).getByRole('button', { name: /^(Inserisci|Applica|Salva)/ }));
     await waitFor(() => expect(service.setAbsenceRange).toHaveBeenCalled()); await waitFor(() => expect(onMembersChanged).toHaveBeenCalledTimes(1));
   });
   test('«X → L» confermata, se il server ha scritto delle date, fa ricaricare le risorse', async () => {
     const people = [{ memberId: 1, name: 'Anna Rossi', x: 2, m: 0, p: 0, days: 2 }]; service.convertImportedDays.mockResolvedValueOnce({ applied: false, rows: 2, days: 2, people, keptAsHoliday: 0 }).mockResolvedValueOnce({ applied: true, rows: 2, days: 2, people, keptAsHoliday: 0, entryDatesSet: 1 });
-    mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'X → L' })); const dialog = await screen.findByRole('dialog', { name: 'Da X a giorni di lavoro' }); fireEvent.click(await within(dialog).findByRole('button', { name: 'Converti 2 giorni' })); await within(dialog).findByText(/Fatto:/);
+    mount(); await waitGrid(); useTool('X → L'); const dialog = await screen.findByRole('dialog', { name: 'Da X a giorni di lavoro' }); fireEvent.click(await within(dialog).findByRole('button', { name: 'Converti 2 giorni' })); await within(dialog).findByText(/Fatto:/);
     expect(onMembersChanged).toHaveBeenCalledTimes(1);
   });
   test('«X → L» che non scrive date non ricarica le risorse; l\'anteprima non le ricarica mai', async () => {
     const people = [{ memberId: 1, name: 'Anna Rossi', x: 2, m: 0, p: 0, days: 2 }]; service.convertImportedDays.mockResolvedValueOnce({ applied: false, rows: 2, days: 2, people, keptAsHoliday: 0 }).mockResolvedValueOnce({ applied: true, rows: 2, days: 2, people, keptAsHoliday: 0, entryDatesSet: 0 });
-    mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'X → L' })); const dialog = await screen.findByRole('dialog', { name: 'Da X a giorni di lavoro' }); await within(dialog).findByRole('button', { name: 'Converti 2 giorni' }); expect(onMembersChanged).not.toHaveBeenCalled();
+    mount(); await waitGrid(); useTool('X → L'); const dialog = await screen.findByRole('dialog', { name: 'Da X a giorni di lavoro' }); await within(dialog).findByRole('button', { name: 'Converti 2 giorni' }); expect(onMembersChanged).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Converti 2 giorni' })); await within(dialog).findByText(/Fatto:/); expect(onMembersChanged).not.toHaveBeenCalled();
   });
   test('«Riempi con L» non ricarica le risorse: le sue L non fissano nessuna data', async () => {
     service.fillWorkDays.mockResolvedValueOnce({ applied: false, rows: 5, cost: 500, people: [{ memberId: 1, name: 'Anna Rossi', days: 5, cost: 500 }], withoutCor: [], outsideOrganico: 0 }).mockResolvedValueOnce({ applied: true, rows: 5, cost: 500, people: [], withoutCor: [], outsideOrganico: 0, entryDatesSet: 9 });
-    mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Riempi con L' })); const dialog = await screen.findByRole('dialog', { name: 'Riempi i giorni vuoti con L' }); fireEvent.click(await within(dialog).findByRole('button', { name: 'Inserisci 5 giorni L' })); await within(dialog).findByText(/Fatto:/);
+    mount(); await waitGrid(); useTool('Riempi con L'); const dialog = await screen.findByRole('dialog', { name: 'Riempi i giorni vuoti con L' }); fireEvent.click(await within(dialog).findByRole('button', { name: 'Inserisci 5 giorni L' })); await within(dialog).findByText(/Fatto:/);
     expect(onMembersChanged).not.toHaveBeenCalled();
   });
   test('senza il collegamento (pannello usato da solo) non succede niente di strano', async () => {
     service.setAbsenceDay.mockResolvedValue({ saved: true, entryDatesSet: 1 }); render(<AbsencesPanel ambienteId={1} members={members} onUnauthorized={jest.fn()} />); await waitGrid(); fireEvent.click(cellOf('Anna Rossi', weekday)); await waitFor(() => expect(service.setAbsenceDay).toHaveBeenCalled());
   });
+});
+
+// ============ ridisegno: ricerca, riquadri, «Oggi», mesi e gruppi comprimibili ============
+describe('ricerca per nome', () => {
+  const box = () => screen.getByRole('searchbox', { name: 'Cerca una risorsa' });
+  const rowNames = () => [...monthSections()[0].querySelectorAll('tbody tr:not(.abs-group):not(.abs-group-total) th.abs-name')].map(h => h.childNodes[0].textContent);
+  test('c\'è un campo di ricerca, vuoto all\'inizio, e non c\'è il pulsante per cancellare', async () => { mount(); await waitGrid(); expect(box()).toHaveValue(''); expect(screen.queryByRole('button', { name: 'Cancella la ricerca' })).toBeNull(); });
+  test('scrivendo un nome restano solo le risorse che corrispondono, senza badare a maiuscole o all\'ordine delle parole', async () => {
+    mount(); await waitGrid(); expect(rowNames()).toEqual(['Anna Rossi', 'Luca Verdi']); fireEvent.change(box(), { target: { value: 'ROSSI anna' } }); expect(rowNames()).toEqual(['Anna Rossi']); fireEvent.change(box(), { target: { value: 'verd' } }); expect(rowNames()).toEqual(['Luca Verdi']);
+  });
+  test('dice cosa sta mostrando e permette di tornare a tutte', async () => {
+    mount(); await waitGrid(); fireEvent.change(box(), { target: { value: 'rossi' } }); const note = screen.getByText(/Ricerca «rossi»: 1 risorsa\./); expect(note).toBeInTheDocument(); fireEvent.click(within(note.closest('p')).getByRole('button', { name: 'Mostra tutte' })); expect(box()).toHaveValue(''); expect(rowNames()).toEqual(['Anna Rossi', 'Luca Verdi']);
+  });
+  test('un nome che non c\'è lo dice chiaramente', async () => { mount(); await waitGrid(); fireEvent.change(box(), { target: { value: 'zzzz' } }); expect(screen.getByText('Nessuna risorsa corrisponde a «zzzz».')).toBeInTheDocument(); expect(rowNames()).toEqual([]); });
+  test('la «×» cancella la ricerca', async () => { mount(); await waitGrid(); fireEvent.change(box(), { target: { value: 'rossi' } }); fireEvent.click(screen.getByRole('button', { name: 'Cancella la ricerca' })); expect(box()).toHaveValue(''); expect(rowNames()).toHaveLength(2); });
+  test('i riquadri, il costo e «Oggi» seguono la ricerca: contano solo chi si vede', async () => {
+    costs = { rows: [{ memberId: 1, month: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`, days: 7.5, cost: 4500 }, { memberId: 2, month: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`, days: 4, cost: 2000 }] }; mount(); await waitGrid();
+    const people = () => document.querySelector('[data-kpi="people"] .abs-kpi-value').textContent; expect(people()).toBe('2'); fireEvent.change(box(), { target: { value: 'rossi' } }); expect(people()).toBe('1'); expect(within(screen.getByRole('region', { name: /Totale del mese/ })).getByLabelText(/Costo totale/)).toHaveTextContent('4.500,00');
+  });
+  test('cercando, i gruppi chiusi si aprono: un risultato non resta nascosto', async () => {
+    mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: /^Collaudo: nascondi/ })); expect(rowNames()).toEqual(['Luca Verdi']); fireEvent.change(box(), { target: { value: 'rossi' } }); expect(rowNames()).toEqual(['Anna Rossi']);
+  });
+  test('la ricerca c\'è anche per chi non è amministratore', async () => { canEdit = false; me = { memberId: 1, name: 'Anna Rossi', status: 'ok' }; mount(); await waitGrid(); expect(box()).toBeInTheDocument(); });
+});
+
+describe('riquadri riassuntivi', () => {
+  const card = id => document.querySelector(`[data-kpi="${id}"]`);
+  test('quattro riquadri con etichetta, numero e spiegazione', async () => {
+    cells = { 1: { [weekday]: 'X' } }; mount(); await waitGrid(); const region = screen.getByRole('region', { name: 'Numeri del periodo' }); expect(within(region).getAllByText(/./, { selector: '.abs-kpi-label' }).map(e => e.textContent)).toEqual(['Risorse', 'Giorni di assenza', 'Giorni disponibili', 'Giorni di lavoro']);
+    expect(card('people').querySelector('.abs-kpi-value')).toHaveTextContent('2'); expect(card('absence').querySelector('.abs-kpi-value')).toHaveTextContent('1'); expect(card('available').querySelector('.abs-kpi-value')).toHaveTextContent('39'); expect(card('available')).toHaveTextContent('su 20 giorni lavorativi'); expect(card('worked').querySelector('.abs-kpi-value')).toHaveTextContent('0');
+  });
+  test('con più mesi si sommano', async () => { mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Trimestre' })); await waitFor(() => expect(monthSections()).toHaveLength(3)); expect(card('available')).toHaveTextContent('su 60 giorni lavorativi'); expect(card('people').querySelector('.abs-kpi-value')).toHaveTextContent('2'); });
+  test('non mostrano costi: solo giorni (i costi restano nel riquadro dedicato agli amministratori)', async () => { costs = { rows: [{ memberId: 1, month: '2026-01', days: 1, cost: 999 }] }; mount(); await waitGrid(); expect(screen.getByRole('region', { name: 'Numeri del periodo' }).textContent).not.toMatch(/€|999/); });
+  test('li vede anche chi non può modificare, e non portano nessun costo', async () => { canEdit = false; costs = null; mount(); await waitGrid(); expect(screen.getByRole('region', { name: 'Numeri del periodo' }).textContent).not.toMatch(/€/); });
+});
+
+describe('«Oggi»', () => {
+  const today = () => screen.getByRole('region', { name: 'Oggi' });
+  // «Oggi» dipende dal giorno in cui si prova: si costruisce un mese in cui oggi e' per forza un giorno lavorativo, oppure no, a seconda del caso
+  const y = now.getFullYear(); const m = now.getMonth() + 1; const dd = now.getDate();
+  const monthWith = (patch, rows) => { const base = monthFor(y, m); return { ...base, days: base.days.map(d => (d.day === dd ? { ...d, ...patch } : d)), rows: rows || base.rows }; };
+  const serve = month => service.getAbsences.mockImplementation(async (from, to) => ({ from, to, contract: 'C', kinds, months: [month], customHolidays: [], canEdit, me }));
+  const person = (id, name, cell) => ({ memberId: id, name, ambito: 'PM', cells: cell ? { [dd]: cell } : {}, totals: { ferie: 0, recuperi: 0, patrono: 0, assenze: 0, workingDays: 20, available: 20, worked: 0 } });
+  test('un giorno lavorativo: assenti, al lavoro e senza indicazione, con i nomi', async () => {
+    serve(monthWith({ weekend: false, holiday: null }, [person(1, 'Anna Rossi', 'X'), person(2, 'Luca Verdi', 'L'), person(3, 'Sara Gallo', null)])); mount(); await waitGrid(); await waitFor(() => expect(today().querySelector('.abs-today-col')).not.toBeNull());
+    const cols = [...today().querySelectorAll('.abs-today-col')]; expect(cols.map(c => c.querySelector('h4').textContent.replace(/\d+$/, '').trim())).toEqual(['Assenti', 'Al lavoro', 'Senza indicazione']);
+    expect(within(cols[0]).getByText('Anna Rossi')).toBeInTheDocument(); expect(cols[0]).toHaveTextContent('Giorno intero'); expect(within(cols[1]).getByText('Luca Verdi')).toBeInTheDocument(); expect(within(cols[2]).getByText('Sara Gallo')).toBeInTheDocument(); expect(cols.map(c => c.querySelector('.abs-today-count').textContent)).toEqual(['1', '1', '1']);
+  });
+  test('senza assenti o senza lavoro lo dice, senza lasciare una colonna muta', async () => {
+    serve(monthWith({ weekend: false, holiday: null }, [person(1, 'Anna Rossi', null)])); mount(); await waitGrid(); const cols = await waitFor(() => { const c = [...today().querySelectorAll('.abs-today-col')]; expect(c).toHaveLength(3); return c; });
+    expect(cols[0]).toHaveTextContent('Nessuno è assente.'); expect(cols[1]).toHaveTextContent('Nessun giorno di lavoro segnato.');
+  });
+  test('ogni nome ha il suo tipo: la sigla colorata e, per chi legge a voce, il nome del tipo; passando il mouse si legge «nome: tipo»', async () => {
+    serve(monthWith({ weekend: false, holiday: null }, [person(1, 'Anna Rossi', 'RF'), person(2, 'Luca Verdi', 'L')])); mount(); await waitGrid(); await waitFor(() => expect(today().querySelector('.abs-today-chip')).not.toBeNull());
+    const chips = [...today().querySelectorAll('.abs-today-chip')]; expect(chips.map(c => c.getAttribute('title'))).toEqual(['Anna Rossi: Recupero ferie', 'Luca Verdi: Lavoro']); expect(chips[0].querySelector('i')).toHaveTextContent('RF'); expect(chips[0].querySelector('i')).toHaveAttribute('aria-hidden', 'true'); expect(chips[0].querySelector('.abs-sr')).toHaveTextContent(': Recupero ferie');
+  });
+  test('un sabato o una domenica: giorno non lavorativo, nessun elenco', async () => {
+    serve(monthWith({ weekend: true, holiday: null }, [person(1, 'Anna Rossi', 'X')])); mount(); await waitGrid(); await waitFor(() => expect(today()).toHaveTextContent('Nessuno è atteso al lavoro')); expect(today()).toHaveTextContent('fine settimana'); expect(today().querySelector('.abs-today-col')).toBeNull();
+  });
+  test('una festivita\' dice quale', async () => { serve(monthWith({ weekend: false, holiday: 'Festa del test' }, [person(1, 'Anna Rossi', 'X')])); mount(); await waitGrid(); await waitFor(() => expect(today()).toHaveTextContent('Festività: Festa del test.')); expect(today().querySelector('.abs-today-col')).toBeNull(); });
+  test('oggi non e\' nel periodo guardato: lo dice e offre «Vai al mese corrente»', async () => {
+    mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Periodo precedente' })); await waitFor(() => expect(today()).toHaveTextContent('Oggi non è nel periodo che stai guardando.'));
+    fireEvent.click(within(today()).getByRole('button', { name: 'Vai al mese corrente' })); await waitFor(() => expect(today()).not.toHaveTextContent('Oggi non è nel periodo'));
+  });
+  test('segue la ricerca: cercando un\'altra persona non compare chi non si vede', async () => {
+    serve(monthWith({ weekend: false, holiday: null }, [person(1, 'Anna Rossi', 'X'), person(2, 'Luca Verdi', 'X')])); mount(); await waitGrid(); await waitFor(() => expect(today()).toHaveTextContent('Anna Rossi'));
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Cerca una risorsa' }), { target: { value: 'verdi' } }); expect(today()).not.toHaveTextContent('Anna Rossi'); expect(today()).toHaveTextContent('Luca Verdi');
+  });
+  test('segue gli ambiti scelti', async () => {
+    const rows = [{ ...person(1, 'Anna Rossi', 'X'), ambito: 'PM' }, { ...person(2, 'Luca Verdi', 'X'), ambito: 'SDA' }]; serve(monthWith({ weekend: false, holiday: null }, rows)); mount(); await waitGrid(); await waitFor(() => expect(today()).toHaveTextContent('Luca Verdi'));
+    fireEvent.click(within(screen.getByRole('group', { name: 'Ambiti' })).getByRole('button', { name: /^Filtra ambiti:/ })); const dialog = screen.getByRole('dialog', { name: 'Seleziona valori filtro' }); fireEvent.click(within(dialog).getByLabelText('PM')); fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(today()).toHaveTextContent('Anna Rossi'); expect(today()).not.toHaveTextContent('Luca Verdi');
+  });
+  test('con più di dieci nomi mostra i primi e «Mostra tutti»', async () => {
+    serve(monthWith({ weekend: false, holiday: null }, Array.from({ length: 13 }, (_, i) => person(100 + i, `Persona ${String(i + 1).padStart(2, '0')}`, 'X')))); mount(); await waitGrid();
+    const col = await waitFor(() => { const c = today().querySelector('.abs-today-col.is-absent'); expect(c).toBeTruthy(); return c; }); expect(col.querySelectorAll('.abs-today-chip')).toHaveLength(10);
+    fireEvent.click(within(col).getByRole('button', { name: 'Mostra tutti (13)' })); expect(col.querySelectorAll('.abs-today-chip')).toHaveLength(13); fireEvent.click(within(col).getByRole('button', { name: 'Mostra meno' })); expect(col.querySelectorAll('.abs-today-chip')).toHaveLength(10);
+  });
+  test('la colonna di oggi e\' evidenziata nella griglia', async () => { serve(monthWith({ weekend: false, holiday: null }, [person(1, 'Anna Rossi', null)])); mount(); await waitGrid(); const section = monthSections()[0]; expect(section.querySelectorAll('thead th.is-today')).toHaveLength(1); expect(section.querySelectorAll('tbody td.is-todaycol').length).toBeGreaterThan(0); });
+});
+
+describe('mesi e gruppi comprimibili', () => {
+  test('il titolo del mese è un pulsante: chiude la griglia e la riapre', async () => {
+    mount(); await waitGrid(); const section = monthSections()[0]; const toggle = within(section).getByRole('button', { name: new RegExp(MONTH_NAME) }); expect(toggle).toHaveAttribute('aria-expanded', 'true'); expect(section.querySelector('table')).not.toBeNull();
+    fireEvent.click(toggle); expect(toggle).toHaveAttribute('aria-expanded', 'false'); expect(section.querySelector('table')).toBeNull(); expect(toggle).toHaveAttribute('aria-controls', `${section.id}-body`); fireEvent.click(toggle); expect(section.querySelector('table')).not.toBeNull();
+  });
+  test('un mese chiuso non perde il titolo: dice ancora quanti giorni lavorativi e quante risorse', async () => { mount(); await waitGrid(); const section = monthSections()[0]; fireEvent.click(within(section).getByRole('button', { name: new RegExp(MONTH_NAME) })); expect(section).toHaveTextContent('20 giorni lavorativi · 2 risorse'); });
+  test('con più mesi c\'è «Chiudi tutti i mesi» e poi «Apri tutti i mesi»; chiudendo uno solo il testo non cambia', async () => {
+    mount(); await waitGrid(); expect(screen.queryByRole('button', { name: /tutti i mesi/ })).toBeNull(); fireEvent.click(screen.getByRole('button', { name: 'Trimestre' })); await waitFor(() => expect(monthSections()).toHaveLength(3));
+    fireEvent.click(monthSections()[0].querySelector('.abs-month-toggle')); expect(screen.getByRole('button', { name: 'Chiudi tutti i mesi' })).toBeInTheDocument(); fireEvent.click(screen.getByRole('button', { name: 'Chiudi tutti i mesi' })); expect(monthSections().every(s => s.querySelector('table') === null)).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Apri tutti i mesi' })); expect(monthSections().every(s => s.querySelector('table') !== null)).toBe(true);
+  });
+  test('il riepilogo del periodo resta visibile anche con tutti i mesi chiusi', async () => { mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Trimestre' })); await waitFor(() => expect(monthSections()).toHaveLength(3)); fireEvent.click(screen.getByRole('button', { name: 'Chiudi tutti i mesi' })); expect(screen.getByRole('region', { name: 'Riepilogo del periodo' })).toBeInTheDocument(); });
+  test('il titolo di un ambito chiude e riapre le sue risorse, e dice quante sono', async () => {
+    mount(); await waitGrid(); const names = () => [...monthSections()[0].querySelectorAll('tbody tr:not(.abs-group):not(.abs-group-total) th.abs-name')].map(h => h.childNodes[0].textContent); expect(names()).toEqual(['Anna Rossi', 'Luca Verdi']);
+    const toggle = screen.getByRole('button', { name: 'Collaudo: nascondi le 1 risorsa' }); expect(toggle).toHaveAttribute('aria-expanded', 'true'); expect(toggle.closest('th')).toHaveTextContent('1 risorsa'); fireEvent.click(toggle); expect(names()).toEqual(['Luca Verdi']); expect(screen.getByRole('button', { name: 'Collaudo: mostra le 1 risorsa' })).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(screen.getByRole('button', { name: 'Collaudo: mostra le 1 risorsa' })); expect(names()).toEqual(['Anna Rossi', 'Luca Verdi']);
+  });
+  test('chiudere un ambito in un mese non lo chiude negli altri', async () => {
+    mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Trimestre' })); await waitFor(() => expect(monthSections()).toHaveLength(3)); const inSection = i => [...monthSections()[i].querySelectorAll('tbody th.abs-name:not([colspan])')].map(h => h.textContent.replace('tu', ''));
+    fireEvent.click(within(monthSections()[1]).getByRole('button', { name: /^Collaudo: nascondi/ })); expect(inSection(1).some(n => n.startsWith('Anna'))).toBe(false); expect(inSection(0).some(n => n.startsWith('Anna'))).toBe(true); expect(inSection(2).some(n => n.startsWith('Anna'))).toBe(true);
+  });
+  test('un gruppo chiuso mantiene il titolo con lo stesso colspan delle righe', async () => { mount(); await waitGrid(); const section = monthSections()[0]; const full = Number(section.querySelector('tr.abs-group th').getAttribute('colspan')); fireEvent.click(screen.getByRole('button', { name: /^Collaudo: nascondi/ })); expect(Number(section.querySelector('tr.abs-group th').getAttribute('colspan'))).toBe(full); });
+});
+
+describe('totale di un ambito', () => {
+  const makeRows = () => [{ memberId: 1, name: 'Anna Rossi', ambito: 'PM', cells: {}, totals: { ferie: 1, recuperi: 0.5, patrono: 0, assenze: 1.5, workingDays: 20, available: 18.5, worked: 4 } }, { memberId: 2, name: 'Luca Verdi', ambito: 'PM', cells: {}, totals: { ferie: 2.5, recuperi: 0, patrono: 1, assenze: 3.5, workingDays: 20, available: 16.5, worked: 3.5 } }, { memberId: 3, name: 'Sara Gallo', ambito: 'SDA', cells: {}, totals: { ferie: 0, recuperi: 0, patrono: 0, assenze: 0, workingDays: 20, available: 20, worked: 0 } }];
+  const withRows = rows => service.getAbsences.mockImplementation(async (from, to) => ({ from, to, contract: 'C', kinds, months: [{ ...monthFor(now.getFullYear(), now.getMonth() + 1), rows }], customHolidays: [], canEdit, me }));
+  test('un ambito con più di una risorsa ha la riga «Totale» con la somma delle colonne', async () => {
+    withRows(makeRows()); mount(); await waitGrid(); const row = monthSections()[0].querySelector('tr.abs-group-total'); expect(row).not.toBeNull(); expect(row.querySelector('th')).toHaveTextContent('Totale PM'); const cells = [...row.querySelectorAll('td.abs-t')].map(c => c.textContent); expect(cells.slice(0, 5)).toEqual(['3,5', '0,5', '1', '35', '7,5']);
+  });
+  test('un ambito con una sola risorsa non ha un totale inutile', async () => { withRows(makeRows()); mount(); await waitGrid(); const totals = [...monthSections()[0].querySelectorAll('tr.abs-group-total th')].map(t => t.textContent); expect(totals).toEqual(['Totale PM']); });
+  test('il totale ha lo stesso numero di celle delle righe dei dati (e la colonna del costo, se c\'è)', async () => {
+    costs = { rows: [] }; withRows(makeRows()); mount(); await waitGrid(); const section = monthSections()[0]; const data = section.querySelector('tbody tr:not(.abs-group):not(.abs-group-total)'); const total = section.querySelector('tr.abs-group-total'); const span = el => [...el.children].reduce((n, c) => n + (Number(c.getAttribute('colspan')) || 1), 0); expect(span(total)).toBe(span(data));
+  });
+  test('chiudendo l\'ambito sparisce anche il suo totale', async () => { withRows(makeRows()); mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: /^PM: nascondi/ })); expect(monthSections()[0].querySelector('tr.abs-group-total')).toBeNull(); });
 });

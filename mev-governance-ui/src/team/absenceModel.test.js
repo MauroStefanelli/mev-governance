@@ -124,3 +124,55 @@ describe('il quadro dei costi in alto', () => {
     const o = costOverview(d, months); expect(o.cost).toBe(28869.57); expect(String(o.cost)).toBe('28869.57'); expect(o.days).toBe(19.8);
   });
 });
+
+// ============ ridisegno: ricerca per nome, riquadri riassuntivi, «Oggi», totali di gruppo ============
+import { normalizeText, nameMatches, filterByName, monthsForName, periodKpis, todayStatus, groupTotals } from './absenceModel';
+const KINDS = [{ code: 'X', label: 'Giorno intero', group: 'ferie', color: '92D050' }, { code: 'M', label: 'Mattina', group: 'ferie', color: 'C6E0B4' }, { code: 'RF', label: 'Recupero ferie', group: 'recupero', color: 'FFD966' }, { code: 'L', label: 'Lavoro', group: 'lavoro', color: '5B9BD5' }];
+const tot = (o = {}) => ({ ferie: 0, recuperi: 0, patrono: 0, assenze: 0, workingDays: 22, available: 22, worked: 0, ...o });
+const mkMonth = (cells = {}, extra = {}) => ({ year: 2026, month: 3, label: 'Marzo 2026', workingDays: 22, days: Array.from({ length: 31 }, (_, i) => { const d = new Date(2026, 2, i + 1).getDay(); return { day: i + 1, weekday: 'x', weekend: d === 0 || d === 6, holiday: i + 1 === 25 ? 'Festa locale' : null }; }),
+  rows: [{ memberId: 1, name: 'Anna Rossi', ambito: 'PM', cells: cells[1] || {}, totals: tot({ ferie: 2, assenze: 2, available: 20, worked: 5 }) }, { memberId: 2, name: 'Luca Verdi', ambito: 'SDA', cells: cells[2] || {}, totals: tot({ recuperi: 1, assenze: 1, available: 21, worked: 3.5 }) }, { memberId: 3, name: 'Andrea D\u2019Élia', ambito: null, cells: cells[3] || {}, totals: tot() }], ...extra });
+
+describe('ricerca per nome', () => {
+  test('senza accenti, senza maiuscole e con le parole in qualsiasi ordine', () => {
+    expect(normalizeText('  Andrea D\u2019\u00c9lia ')).toBe('andrea d\u2019elia'); expect(nameMatches('Anna Rossi', 'ROSSI anna')).toBe(true); expect(nameMatches('Andrea D\u2019\u00c9lia', 'elia')).toBe(true); expect(nameMatches('Andrea D\u2019\u00c9lia', 'andrea \u00e9lia')).toBe(true);
+  });
+  test('tutte le parole devono esserci; una parola che non c\'e\' esclude', () => { expect(nameMatches('Anna Rossi', 'anna verdi')).toBe(false); expect(nameMatches('Anna Rossi', 'ann')).toBe(true); expect(nameMatches('Anna Rossi', 'zzz')).toBe(false); });
+  test('un termine vuoto o di soli spazi non filtra niente e restituisce le stesse righe', () => { const rows = mkMonth().rows; expect(filterByName(rows, '')).toBe(rows); expect(filterByName(rows, '   ')).toBe(rows); expect(filterByName(null, 'a')).toEqual([]); });
+  test('non cerca nell\'ambito, solo nel nome', () => { expect(filterByName(mkMonth().rows, 'PM')).toEqual([]); expect(filterByName(mkMonth().rows, 'rossi').map(r => r.memberId)).toEqual([1]); });
+  test('filtra ogni mese e lascia intatti gli altri dati del mese', () => { const months = [mkMonth(), { ...mkMonth(), month: 4 }]; const out = monthsForName(months, 'luca'); expect(out.map(m => m.rows.map(r => r.name))).toEqual([['Luca Verdi'], ['Luca Verdi']]); expect(out[0].workingDays).toBe(22); expect(monthsForName(months, '')).toBe(months); expect(months[0].rows).toHaveLength(3); });
+});
+
+describe('riquadri riassuntivi del periodo', () => {
+  test('somma risorse distinte, assenze, disponibili e giorni di lavoro su tutti i mesi', () => {
+    const k = periodKpis([mkMonth(), { ...mkMonth(), month: 4, workingDays: 21 }]); expect(k).toEqual({ people: 3, assenze: 6, available: 126, worked: 17, workingDays: 43 });
+  });
+  test('una risorsa presente in piu\' mesi conta una volta sola; senza mesi tutto a zero', () => { expect(periodKpis([mkMonth(), mkMonth()]).people).toBe(3); expect(periodKpis([])).toEqual({ people: 0, assenze: 0, available: 0, worked: 0, workingDays: 0 }); expect(periodKpis(undefined).people).toBe(0); });
+  test('arrotonda i mezzi giorni senza errori di virgola mobile', () => { const m = mkMonth(); m.rows[0].totals.assenze = 0.1; m.rows[1].totals.assenze = 0.2; expect(periodKpis([m]).assenze).toBe(0.3); });
+  test('segue le righe che gli si danno: con una ricerca i totali sono solo di chi si vede', () => { expect(periodKpis(monthsForName([mkMonth()], 'rossi'))).toMatchObject({ people: 1, assenze: 2, worked: 5 }); });
+});
+
+describe('«Oggi»', () => {
+  const at = (d, h = 10) => new Date(2026, 2, d, h);
+  test('un giorno lavorativo: chi e\' assente, chi lavora, chi non ha niente scritto, ognuno con il suo tipo', () => {
+    const month = mkMonth({ 1: { 11: 'X' }, 2: { 11: 'L' } }); const s = todayStatus([month], KINDS, at(11));
+    expect(s.state).toBe('ok'); expect(s.absent).toEqual([{ memberId: 1, name: 'Anna Rossi', code: 'X', label: 'Giorno intero', color: '92D050' }]); expect(s.working.map(w => [w.name, w.code])).toEqual([['Luca Verdi', 'L']]); expect(s.free.map(f => f.name)).toEqual(['Andrea D\u2019\u00c9lia']);
+  });
+  test('recuperi e mezze giornate sono assenze; il lavoro mezzo giorno e\' lavoro', () => {
+    const s = todayStatus([mkMonth({ 1: { 11: 'RF' }, 2: { 11: 'M' } })], KINDS, at(11)); expect(s.absent.map(a => a.code).sort()).toEqual(['M', 'RF']); expect(s.working).toEqual([]);
+  });
+  test('ordina i nomi in italiano', () => { const m = mkMonth({ 1: { 11: 'X' }, 2: { 11: 'X' }, 3: { 11: 'X' } }); expect(todayStatus([m], KINDS, at(11)).absent.map(a => a.name)).toEqual(['Andrea D\u2019\u00c9lia', 'Anna Rossi', 'Luca Verdi']); });
+  test('sabato e domenica: giorno non lavorativo, nessun elenco', () => { const s = todayStatus([mkMonth()], KINDS, at(14)); expect(s).toMatchObject({ state: 'off', weekend: true, holiday: null }); expect(s.absent).toBeUndefined(); expect(todayStatus([mkMonth()], KINDS, at(15)).state).toBe('off'); });
+  test('una festivita\' dice quale', () => { expect(todayStatus([mkMonth()], KINDS, at(25))).toMatchObject({ state: 'off', holiday: 'Festa locale' }); });
+  test('oggi fuori dal periodo guardato: lo dice, senza inventare nulla', () => { expect(todayStatus([mkMonth()], KINDS, new Date(2026, 3, 2)).state).toBe('out'); expect(todayStatus([], KINDS, at(11)).state).toBe('out'); expect(todayStatus(undefined, KINDS, at(11)).state).toBe('out'); });
+  test('un tipo sconosciuto non rompe niente: la risorsa risulta senza indicazione', () => { const s = todayStatus([mkMonth({ 1: { 11: 'ZZ' } })], KINDS, at(11)); expect(s.free.map(f => f.name)).toContain('Anna Rossi'); });
+  test('segue le risorse che gli si danno (filtri e ricerca)', () => { const s = todayStatus(monthsForName([mkMonth({ 1: { 11: 'X' } })], 'rossi'), KINDS, at(11)); expect(s.absent).toHaveLength(1); expect(s.free).toEqual([]); });
+});
+
+describe('totale di un gruppo (ambito)', () => {
+  test('somma le colonne della griglia, con i mezzi giorni arrotondati bene', () => {
+    const rows = [{ totals: tot({ ferie: 0.5, recuperi: 1, patrono: 0, available: 20.5, worked: 2 }) }, { totals: tot({ ferie: 1.1, recuperi: 0, patrono: 1, available: 19.4, worked: 0.5 }) }];
+    expect(groupTotals(rows)).toEqual({ people: 2, ferie: 1.6, recuperi: 1, patrono: 1, available: 39.9, worked: 2.5 });
+  });
+  test('i mezzi giorni non lasciano code di virgola mobile (0,1 + 0,2 = 0,3)', () => { const r = groupTotals([{ totals: tot({ ferie: 0.1, available: 0.1 }) }, { totals: tot({ ferie: 0.2, available: 0.2 }) }]); expect(r.ferie).toBe(0.3); expect(r.available).toBe(0.3); });
+  test('un gruppo vuoto vale zero', () => { expect(groupTotals([])).toEqual({ people: 0, ferie: 0, recuperi: 0, patrono: 0, available: 0, worked: 0 }); expect(groupTotals(undefined).people).toBe(0); });
+});

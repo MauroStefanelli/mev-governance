@@ -2,6 +2,7 @@ import React from 'react';
 import { render, screen, fireEvent, within, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import TeamPage from '../pages/TeamPage';
+import { useTool } from './menuHelpers';
 import * as service from '../services/mevService';
 
 jest.mock('../services/mevService', () => ({ getTeam: jest.fn(), createTeamMember: jest.fn(), updateTeamMember: jest.fn(), deleteTeamMember: jest.fn(), importTeam: jest.fn(), getAbsences: jest.fn(), setAbsenceDay: jest.fn(), setAbsenceRange: jest.fn(), addTeamHoliday: jest.fn(), deleteTeamHoliday: jest.fn(), downloadAbsencesExcel: jest.fn(), previewAbsenceImport: jest.fn(), applyAbsenceImport: jest.fn(), getTeamMemberAccess: jest.fn(), grantTeamMemberAccess: jest.fn() }));
@@ -23,7 +24,7 @@ test('la scheda «Gestione Presenze» si apre solo al clic e carica le assenze; 
 });
 test('a Gestione Presenze arrivano solo le risorse ATTIVE (chi è uscito non si può selezionare)', async () => {
   render(<TeamPage ambienteId={1} onUnauthorized={() => {}} role="Admin" roles={['Admin']} />); await screen.findByRole('tablist'); fireEvent.click(screen.getByRole('tab', { name: 'Gestione Presenze' })); await waitFor(() => expect(service.getAbsences).toHaveBeenCalled());
-  fireEvent.click(await screen.findByRole('button', { name: /Inserisci un periodo/ })); const options = [...within(screen.getByRole('dialog')).getByLabelText('Risorsa').querySelectorAll('option')].map(o => o.textContent); expect(options).toEqual(['Anna Rossi', 'Mario Neri']);
+  await screen.findByRole('button', { name: /^.?\s*Inserisci/ }); useTool('Inserisci un periodo'); const options = [...within(screen.getByRole('dialog')).getByLabelText('Risorsa').querySelectorAll('option')].map(o => o.textContent); expect(options).toEqual(['Anna Rossi', 'Mario Neri']);
 });
 test('i tasti delle due schede hanno una dimensione adatta al tocco e un nome accessibile', async () => {
   render(<TeamPage ambienteId={1} onUnauthorized={() => {}} role="Admin" roles={['Admin']} />); const tab = await screen.findByRole('tab', { name: 'Gestione Presenze' }); expect(tab).toHaveAttribute('aria-controls', 'team-panel-ferie'); expect(tab.className).toContain('abs-tab');

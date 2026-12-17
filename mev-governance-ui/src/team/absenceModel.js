@@ -115,3 +115,44 @@ export function costOverview(data, months) {
   const sum = (key) => Math.round(perMonth.reduce((n, m) => n + m[key], 0) * 100) / 100;
   return { perMonth, days: sum('days'), cost: sum('cost'), withoutCor: perMonth.reduce((n, m) => n + m.withoutCor, 0), people: new Set((months || []).flatMap(m => (m.rows || []).map(r => r.memberId))).size };
 }
+
+// ---- ricerca per nome: le parole si cercano in qualsiasi ordine, senza badare a maiuscole e accenti ("rossi anna" trova "Anna Rossi") ----
+export const normalizeText = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+export const nameMatches = (name, term) => { const words = normalizeText(term).split(/\s+/).filter(Boolean); if (words.length === 0) return true; const hay = normalizeText(name); return words.every(w => hay.includes(w)); };
+export const filterByName = (rows, term) => (normalizeText(term) === '' ? (rows || []) : (rows || []).filter(r => nameMatches(r.name, term)));
+export const monthsForName = (months, term) => (normalizeText(term) === '' ? (months || []) : (months || []).map(m => ({ ...m, rows: filterByName(m.rows, term) })));
+
+// ---- i riquadri riassuntivi: risorse, assenze, giorni disponibili e giorni di lavoro del periodo, sulle sole righe mostrate ----
+export function periodKpis(months) {
+  const ids = new Set(); let assenze = 0, available = 0, worked = 0, workingDays = 0;
+  (months || []).forEach(m => { workingDays += Number(m.workingDays) || 0; (m.rows || []).forEach(r => { ids.add(r.memberId); assenze += Number(r.totals?.assenze) || 0; available += Number(r.totals?.available) || 0; worked += Number(r.totals?.worked) || 0; }); });
+  const round = n => Math.round(n * 100) / 100;
+  return { people: ids.size, assenze: round(assenze), available: round(available), worked: round(worked), workingDays };
+}
+
+// ---- «Oggi»: chi e' assente, chi lavora e chi non ha niente scritto, tra le risorse mostrate ----
+// state: «out» = oggi non e' nel periodo che si guarda; «off» = oggi e' sabato, domenica o festivo (holiday dice quale); «ok» = giorno lavorativo.
+export function todayStatus(months, kinds, now = new Date()) {
+  const month = (months || []).find(m => m.year === now.getFullYear() && m.month === now.getMonth() + 1);
+  if (!month) return { state: 'out', date: now };
+  const day = (month.days || []).find(d => d.day === now.getDate());
+  if (!day) return { state: 'out', date: now };
+  if (day.weekend || day.holiday) return { state: 'off', date: now, holiday: day.holiday || null, weekend: !!day.weekend };
+  const absent = [], working = [], free = [];
+  (month.rows || []).forEach(row => {
+    const kind = row.cells?.[now.getDate()] ? kindOf(kinds, row.cells[now.getDate()]) : null;
+    if (!kind) free.push({ memberId: row.memberId, name: row.name });
+    else if (kind.group === 'lavoro') working.push({ memberId: row.memberId, name: row.name, code: kind.code, label: kind.label, color: kind.color });
+    else absent.push({ memberId: row.memberId, name: row.name, code: kind.code, label: kind.label, color: kind.color });
+  });
+  const byName = (a, b) => a.name.localeCompare(b.name, 'it');
+  return { state: 'ok', date: now, absent: absent.sort(byName), working: working.sort(byName), free: free.sort(byName) };
+}
+
+// ---- il totale di un gruppo di righe (un ambito): sulle stesse colonne della griglia ----
+export function groupTotals(rows) {
+  const t = { people: (rows || []).length, ferie: 0, recuperi: 0, patrono: 0, available: 0, worked: 0 };
+  (rows || []).forEach(r => { t.ferie += Number(r.totals?.ferie) || 0; t.recuperi += Number(r.totals?.recuperi) || 0; t.patrono += Number(r.totals?.patrono) || 0; t.available += Number(r.totals?.available) || 0; t.worked += Number(r.totals?.worked) || 0; });
+  ['ferie', 'recuperi', 'patrono', 'available', 'worked'].forEach(k => { t[k] = Math.round(t[k] * 100) / 100; });
+  return t;
+}

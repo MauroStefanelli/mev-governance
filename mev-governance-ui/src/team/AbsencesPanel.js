@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getAbsences, setAbsenceDay, setAbsenceRange, addTeamHoliday, deleteTeamHoliday, downloadAbsencesExcel, convertImportedDays, fillWorkDays } from '../services/mevService';
-import { hasCosts, costOf, areasOf, monthsForAreas, validAreas, costOverview, PRESETS, MAX_MONTHS, MONTHS_IT, summarize, canEditRow, hasEditableRows, MY_LINK_NOTE, mineMemberId, groupRows, addMonths, monthsBetween, normalizePeriod, periodDates, currentMonth, days, kindOf, textColorFor, todayIn, isoDay } from './absenceModel';
+import { hasCosts, costOf, areasOf, monthsForAreas, validAreas, costOverview, monthsForName, periodKpis, todayStatus, groupTotals, PRESETS, MAX_MONTHS, MONTHS_IT, summarize, canEditRow, hasEditableRows, MY_LINK_NOTE, mineMemberId, groupRows, addMonths, monthsBetween, normalizePeriod, periodDates, currentMonth, days, kindOf, textColorFor, todayIn, isoDay, monthKey } from './absenceModel';
 import AbsenceImportDialog from './AbsenceImportDialog';
 import ColumnFilter from './ColumnFilter';
+import ToolMenu from './ToolMenu';
+import { KpiCards, TodayCard } from './PresenceCards';
 import { euro } from '../utils';
 import './absences.css';
 
@@ -187,7 +189,7 @@ function CostOverview({ overview, areas }) {
   </section>;
 }
 
-function MonthGrid({ month, data, onCell, pending }) {
+function MonthGrid({ month, data, onCell, pending, closed, onToggle, collapsedGroups, onToggleGroup, forceOpen }) {
   const today = todayIn(month);
   const showCost = hasCosts(data);          // la colonna del costo la vede solo chi riceve i costi dal server (Admin e SuperAdmin)
   const extra = 1 + (showCost ? 1 : 0);     // «Lavorati» c'e' per tutti; il costo solo per chi lo riceve
@@ -200,15 +202,15 @@ function MonthGrid({ month, data, onCell, pending }) {
               const code = row.cells[d.day]; const kind = code ? kindOf(data.kinds, code) : null; const off = d.weekend || d.holiday; const key = `${row.memberId}|${month.year}-${month.month}-${d.day}`;
               const style = kind ? { background: `#${kind.color}`, color: textColorFor(kind.color) } : undefined;
               const label = `${row.name}, ${longDay(month, d.day)}${kind ? `: ${kind.label}` : d.holiday ? `: ${d.holiday}` : off ? ': non lavorativo' : ''}`;
-              const classes = `abs-c${off ? (d.holiday ? ' is-holiday' : ' is-weekend') : ''}${kind ? ' has-kind' : ''}${pending === key ? ' is-pending' : ''}`;
+              const classes = `abs-c${off ? (d.holiday ? ' is-holiday' : ' is-weekend') : ''}${kind ? ' has-kind' : ''}${today === d.day ? ' is-todaycol' : ''}${pending === key ? ' is-pending' : ''}`;
               if (!canEditRow(data, row.memberId) || off) return <td key={d.day} className={classes} style={style} title={label}>{kind ? kind.code : d.holiday ? 'F' : ''}{kind || d.holiday ? <span className="abs-sr">{label}</span> : null}</td>;
               return <td key={d.day} className={classes} style={style}><button type="button" aria-label={label} title={label} disabled={!!pending} onClick={() => onCell(row, month, d.day, code)}>{kind ? kind.code : ''}</button></td>;
             })}
             <td className="abs-t">{days(row.totals.ferie)}</td><td className="abs-t">{days(row.totals.recuperi)}</td><td className="abs-t">{days(row.totals.patrono)}</td><td className="abs-t is-strong">{days(row.totals.available, { dash: false })}</td><td className="abs-t abs-worked" title="Giorni lavorati (dal foglio «Costo Team»): non sono ferie e non tolgono giorni disponibili">{days(row.totals.worked)}</td>{showCost && <CostCell value={costOf(data, row.memberId, month)} />}
           </tr>;
   return <section className="abs-month" id={monthId(month)} tabIndex={-1} aria-label={month.label}>
-    <h3>{month.label} <span className="abs-muted">· {month.workingDays} giorni lavorativi</span></h3>
-    <div className="abs-scroll"><table className="abs-grid">
+    <h3 className="abs-month-head"><button type="button" className="abs-month-toggle" aria-expanded={!closed} aria-controls={`${monthId(month)}-body`} onClick={() => onToggle(month)}><span aria-hidden="true" className="abs-chevron">{closed ? '▸' : '▾'}</span>{month.label}</button> <span className="abs-muted">· {month.workingDays} giorni lavorativi{month.rows.length ? ` · ${month.rows.length} ${month.rows.length === 1 ? 'risorsa' : 'risorse'}` : ''}</span></h3>
+    {!closed && <div className="abs-scroll" id={`${monthId(month)}-body`}><table className="abs-grid">
       <thead>
         <tr><th rowSpan={2} className="abs-name">Risorsa</th>
           {month.days.map(d => <th key={d.day} scope="col" className={`abs-d${d.holiday ? ' is-holiday' : d.weekend ? ' is-weekend' : ''}${today === d.day ? ' is-today' : ''}`} title={d.holiday || undefined}>{d.day}</th>)}
@@ -221,12 +223,14 @@ function MonthGrid({ month, data, onCell, pending }) {
           <tr className="abs-group abs-group-mine"><th colSpan={month.days.length + 5 + extra} scope="colgroup">La mia riga</th></tr>
           {renderRow(mine, true)}
         </React.Fragment>}
-        {groups.map(group => <React.Fragment key={group.label}>
-          <tr className="abs-group"><th colSpan={month.days.length + 5 + extra} scope="colgroup">{group.label}</th></tr>
-          {group.rows.map(row => renderRow(row, false))}
-        </React.Fragment>)}
+        {groups.map(group => { const key = `${monthKey(month)}|${group.label}`; const shut = !forceOpen && collapsedGroups.has(key); const totals = groupTotals(group.rows); const full = month.days.length + 5 + extra;
+          return <React.Fragment key={group.label}>
+            <tr className="abs-group"><th colSpan={full} scope="colgroup"><button type="button" className="abs-group-toggle" aria-expanded={!shut} aria-label={`${group.label}: ${shut ? 'mostra' : 'nascondi'} le ${group.rows.length} ${group.rows.length === 1 ? 'risorsa' : 'risorse'}`} onClick={() => onToggleGroup(key)}><span aria-hidden="true" className="abs-chevron">{shut ? '▸' : '▾'}</span>{group.label}</button><span className="abs-group-count">{group.rows.length} {group.rows.length === 1 ? 'risorsa' : 'risorse'}</span></th></tr>
+            {!shut && group.rows.map(row => renderRow(row, false))}
+            {!shut && group.rows.length > 1 && <tr className="abs-group-total"><th scope="row" className="abs-name">Totale {group.label}</th><td colSpan={month.days.length} className="abs-gt-fill" /><td className="abs-t">{days(totals.ferie)}</td><td className="abs-t">{days(totals.recuperi)}</td><td className="abs-t">{days(totals.patrono)}</td><td className="abs-t is-strong">{days(totals.available, { dash: false })}</td><td className="abs-t abs-worked">{days(totals.worked)}</td>{showCost && <td className="abs-t abs-cost" />}</tr>}
+          </React.Fragment>; })}
       </tbody>
-    </table></div>
+    </table></div>}
   </section>;
 }
 
@@ -238,6 +242,9 @@ export default function AbsencesPanel({ ambienteId, members, onUnauthorized, onM
   const [dialog, setDialog] = useState(null); const requestId = useRef(0);
   const dates = useMemo(() => periodDates(period.from, period.to), [period]);
   const [areas, setAreas] = useState([]);       // gli ambiti scelti: nessuno = tutti
+  const [search, setSearch] = useState('');      // la ricerca per nome: vuota = tutti
+  const [closedMonths, setClosedMonths] = useState(() => new Set());           // i mesi chiusi con un clic sul titolo
+  const [closedGroups, setClosedGroups] = useState(() => new Set());           // i gruppi (ambiti) chiusi: «aaaa-mm|ambito»
 
   const load = useCallback(async (quiet = false) => {
     const id = ++requestId.current; if (!quiet) setLoading(true);
@@ -281,7 +288,8 @@ export default function AbsencesPanel({ ambienteId, members, onUnauthorized, onM
   // Gli ambiti del periodo e le righe da mostrare. Una scelta che non esiste piu' (si e' cambiato mese) si lascia cadere; con nessuna scelta si vede tutto.
   const allAreas = useMemo(() => areasOf(data?.months), [data]);
   const chosenAreas = useMemo(() => validAreas(areas, data?.months), [areas, data]);
-  const shownMonths = useMemo(() => monthsForAreas(data?.months, chosenAreas), [data, chosenAreas]);
+  const shownMonths = useMemo(() => monthsForName(monthsForAreas(data?.months, chosenAreas), search), [data, chosenAreas, search]);
+  const searching = search.trim() !== '';
   const overview = useMemo(() => costOverview(data, shownMonths), [data, shownMonths]);
   // Chi puo' modificare solo la propria riga trova nel periodo soltanto se stesso; Admin e SuperAdmin tutte le risorse.
   const peopleForRange = useMemo(() => (members || []).filter(m => canEditRow(data, m.id) && (chosenAreas.length === 0 || chosenAreas.includes((m.ambito || '').trim() || 'Senza ambito'))).map(m => ({ memberId: m.id, name: m.risorsa })).sort((a, b) => a.name.localeCompare(b.name, 'it')), [members, data, chosenAreas]);
@@ -289,6 +297,13 @@ export default function AbsencesPanel({ ambienteId, members, onUnauthorized, onM
   const canPaint = hasEditableRows(data);                // anche chi puo' modificare solo la propria riga ha bisogno della legenda con il tipo da inserire
   const myNote = !canEdit && data?.me && data.me.status !== 'ok' ? MY_LINK_NOTE[data.me.status] : '';
   const brushKind = brush === ERASER ? null : kindOf(data?.kinds, brush);
+  const kpis = useMemo(() => (data ? periodKpis(shownMonths) : null), [data, shownMonths]);
+  const today = useMemo(() => (data ? todayStatus(shownMonths, data.kinds) : null), [data, shownMonths]);
+  const toggleMonth = month => setClosedMonths(prev => { const next = new Set(prev); const key = monthKey(month); if (next.has(key)) next.delete(key); else next.add(key); return next; });
+  const toggleGroup = key => setClosedGroups(prev => { const next = new Set(prev); if (next.has(key)) next.delete(key); else next.add(key); return next; });
+  const allClosed = shownMonths.length > 0 && shownMonths.every(m => closedMonths.has(monthKey(m)));
+  const setAllMonths = close => setClosedMonths(close ? new Set(shownMonths.map(monthKey)) : new Set());
+  const goToday = () => { const c = currentMonth(); change(c, c); };
 
   return <div className="abs">
     <div className="abs-bar">
@@ -302,15 +317,23 @@ export default function AbsencesPanel({ ambienteId, members, onUnauthorized, onM
         {chosenAreas.length > 0 && <button type="button" className="abs-link" onClick={() => setAreas([])}>Tutti</button>}
       </div>}
       <div className="abs-tools">
-        {canPaint && <button type="button" className="abs-btn" onClick={() => setDialog('range')} disabled={!peopleForRange.length}>＋ Inserisci un periodo</button>}
-        {canEdit && <button type="button" className="abs-btn" onClick={() => setDialog('import')}>⬆ Importa dal file Ferie</button>}
-        {canEdit && <button type="button" className="abs-btn" onClick={() => setDialog('fill')} title="Mette L (lavoro) su tutti i giorni lavorativi vuoti del periodo che stai guardando">Riempi con L</button>}
-        {canEdit && <button type="button" className="abs-btn" onClick={() => setDialog('convert')} title="Trasforma le X, M e P messe dall'import «Costo Team» in giorni di lavoro (L, LM, LP)">X → L</button>}
+        <label className="abs-search"><span className="abs-sr">Cerca una risorsa</span><input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Cerca una risorsa…" aria-label="Cerca una risorsa" autoComplete="off" />{searching && <button type="button" className="abs-search-clear" aria-label="Cancella la ricerca" onClick={() => setSearch('')}>×</button>}</label>
+        {canPaint && <ToolMenu label="Inserisci" icon="＋" items={[
+          { id: 'range', label: 'Inserisci un periodo', hint: 'Ferie lunghe di una risorsa', disabled: !peopleForRange.length, onSelect: () => setDialog('range') },
+          ...(canEdit ? [{ id: 'fill', label: 'Riempi con L', hint: 'Tutti i giorni vuoti del periodo diventano lavoro', onSelect: () => setDialog('fill') }] : []),
+        ]} />}
+        {canEdit && <ToolMenu label="Importa e converti" icon="⬆" items={[
+          { id: 'import', label: 'Importa dal file Ferie', hint: 'File Excel delle ferie', onSelect: () => setDialog('import') },
+          { id: 'convert', label: 'X → L', hint: 'Trasforma le X dell\'import «Costo Team» in lavoro', onSelect: () => setDialog('convert') },
+        ]} />}
         <button type="button" className="abs-btn" onClick={() => setDialog('holidays')}>Festività</button>
-        <button type="button" className="abs-btn abs-export" onClick={exportExcel} disabled={!!busy || !data}>{busy === 'excel' ? 'Preparo…' : '⬇ Excel'}</button>
-        <button type="button" className="abs-btn abs-export" onClick={exportPdf} disabled={!!busy || !data}>{busy === 'pdf' ? 'Preparo…' : '⬇ PDF'}</button>
+        <ToolMenu label="Esporta" icon="⬇" items={[
+          { id: 'excel', label: 'Excel', hint: 'Il periodo, da condividere', disabled: !!busy || !data, busy: busy === 'excel', onSelect: exportExcel },
+          { id: 'pdf', label: 'PDF', hint: 'Il periodo, da stampare', disabled: !!busy || !data, busy: busy === 'pdf', onSelect: exportPdf },
+        ]} />
       </div>
     </div>
+    {data && <div className="abs-top"><KpiCards kpis={kpis} /><TodayCard status={today} onGoToday={goToday} /></div>}
     <CostOverview overview={overview} areas={chosenAreas} />
     {periodNote && <p role="status" className="abs-note">{periodNote}</p>}
     {error && <p role="alert" className="abs-error">{error}</p>}
@@ -330,7 +353,9 @@ export default function AbsencesPanel({ ambienteId, members, onUnauthorized, onM
     {myNote && <p role="note" className="abs-note abs-mine">{myNote}</p>}
     {loading && !data && <p className="abs-muted" role="status">Caricamento delle presenze…</p>}
     {data && shownMonths.length > 1 && <PeriodSummary months={shownMonths} />}
-    {data && shownMonths.map(month => <MonthGrid key={`${month.year}-${month.month}`} month={month} data={data} onCell={onCell} pending={pending} />)}
+    {data && shownMonths.length > 1 && <div className="abs-monthbar"><button type="button" className="abs-link abs-link-blue" onClick={() => setAllMonths(!allClosed)}>{allClosed ? 'Apri tutti i mesi' : 'Chiudi tutti i mesi'}</button></div>}
+    {data && searching && <p role="status" className="abs-note abs-search-note">{kpis.people === 0 ? `Nessuna risorsa corrisponde a «${search.trim()}».` : `Ricerca «${search.trim()}»: ${kpis.people} ${kpis.people === 1 ? 'risorsa' : 'risorse'}.`}<button type="button" className="abs-link abs-link-blue" onClick={() => setSearch('')}>Mostra tutte</button></p>}
+    {data && shownMonths.map(month => <MonthGrid key={`${month.year}-${month.month}`} month={month} data={data} onCell={onCell} pending={pending} closed={closedMonths.has(monthKey(month))} onToggle={toggleMonth} collapsedGroups={closedGroups} onToggleGroup={toggleGroup} forceOpen={searching} />)}
     {data && <p className="abs-muted abs-foot">I totali contano solo i giorni lavorativi: un’assenza scritta su un sabato, una domenica o una festività non toglie nulla. Periodo massimo {MAX_MONTHS} mesi.</p>}
 
     {dialog === 'range' && data && <RangeDialog data={data} members={peopleForRange} busy={busy === 'range'} onClose={() => setDialog(null)} onApply={applyRange} />}
