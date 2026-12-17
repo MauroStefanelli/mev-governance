@@ -205,6 +205,28 @@ public class TeamAbsencesController : BaseController
         return Ok(new { set, removed, skippedNonWorking = skipped, keptExisting = kept });
     }
 
+    // ── Dalle X dell'import ai giorni di LAVORO (L, LM, LP) ──────────────────────────────────────────────────────────────────────────
+    // Nel contratto dove l'import ha segnato le giornate lavorate con X, M e P (cioe' come ferie), questi giorni vanno trasformati in L, LM e LP.
+    // Si convertono SOLO i giorni creati dall'import (marchio «import»): le X inserite a mano restano ferie. Prima si guarda cosa cambierebbe (senza scrivere), poi si applica.
+    static readonly Dictionary<string, string> ToWork = new(StringComparer.OrdinalIgnoreCase) { ["X"] = "L", ["M"] = "LM", ["P"] = "LP" };
+    public record ConvertRequest(bool Apply);
+
+    [HttpPost("convert-import")]
+    [Authorize(Policy = "AdminOrSuper")]
+    public IActionResult ConvertImported([FromBody] ConvertRequest request)
+    {
+        var environment = GetAmbienteId();
+        var targets = _db.TeamAbsences.Where(a => a.AmbienteId == environment && a.Source == AbsenceCalendar.ImportSource).ToList().Where(a => ToWork.ContainsKey((a.Kind ?? "").Trim())).ToList();
+        var names = _db.TeamMembers.Where(t => t.AmbienteId == environment).ToDictionary(t => t.Id, t => t.Risorsa);
+        var people = targets.GroupBy(a => a.TeamMemberId).Select(g => new { memberId = g.Key, name = names.GetValueOrDefault(g.Key) ?? "?", x = g.Count(a => a.Kind.Trim().ToUpperInvariant() == "X"), m = g.Count(a => a.Kind.Trim().ToUpperInvariant() == "M"), p = g.Count(a => a.Kind.Trim().ToUpperInvariant() == "P"), days = g.Sum(a => AbsenceCalendar.Find(a.Kind)!.Weight) }).OrderBy(p => p.name).ToList();
+        var manual = _db.TeamAbsences.Count(a => a.AmbienteId == environment && a.Source != AbsenceCalendar.ImportSource && (a.Kind == "X" || a.Kind == "M" || a.Kind == "P"));
+        if (request?.Apply != true) return Ok(new { applied = false, rows = targets.Count, days = targets.Sum(a => AbsenceCalendar.Find(a.Kind)!.Weight), people, keptAsHoliday = manual });
+        using var tx = _db.Database.BeginTransaction();
+        foreach (var a in targets) { a.Kind = ToWork[a.Kind.Trim()]; a.UpdatedBy = Who; a.UpdatedAt = DateTime.UtcNow; }      // il marchio «import» resta: sono ancora giorni che l'import puo' rigenerare
+        _db.SaveChanges(); tx.Commit();
+        return Ok(new { applied = true, rows = targets.Count, days = targets.Sum(a => AbsenceCalendar.Find(a.Kind)!.Weight), people, keptAsHoliday = manual });
+    }
+
     bool IsWorkable(int environment, DateOnly day) => AbsenceCalendar.IsWorkingDay(day, AbsenceCalendar.Holidays(day, day, _db.TeamHolidays.Where(h => h.AmbienteId == environment && h.Day == day).ToList()));
 
     void Apply(int environment, int memberId, DateOnly day, string? kind)

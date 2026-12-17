@@ -10,7 +10,7 @@ public record EffortPlan(List<PlannedDay> Days, decimal Placed, decimal Missing,
 
 public static class EffortPlanner
 {
-    public const string FullDay = "X", HalfDay = "M";
+    public const string FullDay = "L", HalfDay = "LM";           // l'import crea giorni di LAVORO: L (intero) e LM (mezza giornata). Le X restano le ferie.
 
     /// <summary>Le giornate che il calendario puo' rappresentare: mezzi giorni (un quarto di giornata non esiste), per difetto.</summary>
     public static decimal Representable(decimal days) => Math.Floor(days * 2m) / 2m;

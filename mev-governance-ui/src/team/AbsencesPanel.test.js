@@ -4,11 +4,11 @@ import '@testing-library/jest-dom';
 import AbsencesPanel from './AbsencesPanel';
 import * as service from '../services/mevService';
 
-jest.mock('../services/mevService', () => ({ getAbsences: jest.fn(), setAbsenceDay: jest.fn(), setAbsenceRange: jest.fn(), addTeamHoliday: jest.fn(), deleteTeamHoliday: jest.fn(), downloadAbsencesExcel: jest.fn(), previewAbsenceImport: jest.fn(), applyAbsenceImport: jest.fn() }));
+jest.mock('../services/mevService', () => ({ convertImportedDays: jest.fn(), getAbsences: jest.fn(), setAbsenceDay: jest.fn(), setAbsenceRange: jest.fn(), addTeamHoliday: jest.fn(), deleteTeamHoliday: jest.fn(), downloadAbsencesExcel: jest.fn(), previewAbsenceImport: jest.fn(), applyAbsenceImport: jest.fn() }));
 jest.mock('./absencePdf', () => ({ downloadAbsencesPdf: jest.fn(async () => ({})) }));
 import { downloadAbsencesPdf } from './absencePdf';
 
-const kinds = [{ code: 'X', label: 'Giorno intero', weight: 1, group: 'ferie', color: '92D050' }, { code: 'M', label: 'Mattina', weight: 0.5, group: 'ferie', color: 'FFE699' }, { code: 'P', label: 'Pomeriggio', weight: 0.5, group: 'ferie', color: '9DC3E6' }, { code: 'RP', label: 'Recupero PIP', weight: 1, group: 'recupero', color: 'C9A0DC' }, { code: 'RF', label: 'Recupero ferie', weight: 1, group: 'recupero', color: 'F4B183' }, { code: 'SP', label: 'Santo Patrono', weight: 1, group: 'patrono', color: 'FF99CC' }];
+const kinds = [{ code: 'X', label: 'Giorno intero', weight: 1, group: 'ferie', color: '92D050' }, { code: 'M', label: 'Mattina', weight: 0.5, group: 'ferie', color: 'FFE699' }, { code: 'P', label: 'Pomeriggio', weight: 0.5, group: 'ferie', color: '9DC3E6' }, { code: 'RP', label: 'Recupero PIP', weight: 1, group: 'recupero', color: 'C9A0DC' }, { code: 'RF', label: 'Recupero ferie', weight: 1, group: 'recupero', color: 'F4B183' }, { code: 'SP', label: 'Santo Patrono', weight: 1, group: 'patrono', color: 'FF99CC' }, { code: 'L', label: 'Lavoro', weight: 1, group: 'lavoro', color: '5B9BD5' }, { code: 'LM', label: 'Lavoro mattina', weight: 0.5, group: 'lavoro', color: '9BC2E6' }, { code: 'LP', label: 'Lavoro pomeriggio', weight: 0.5, group: 'lavoro', color: 'BDD7EE' }];
 const L = ['D', 'L', 'M', 'M', 'G', 'V', 'S'];
 const members = [{ id: 1, risorsa: 'Anna Rossi' }, { id: 2, risorsa: 'Luca Verdi' }];
 let cells; let canEdit; let custom; let me; let costs;
@@ -294,13 +294,13 @@ describe('colonna «Costo (gg × COR)» in fondo alla riga, solo per Admin e Sup
   });
   test('senza il campo «costs» nella risposta (server vecchio) la pagina funziona come prima', async () => { await openMonth(); expect(month().querySelector('.abs-cost')).toBeNull(); expect(overview()).toBeNull(); });
   test('un Admin in un contratto senza nessuna giornata lavorata non vede «0,00 €»: il riquadro spiega da dove nasce il costo', async () => {
-    costs = { rows: [] }; await openMonth(); expect(within(month()).getByRole('columnheader', { name: 'Costo (gg × COR)' })).toBeInTheDocument(); const box = overview(); expect(box).toHaveTextContent('Nessuna giornata lavorata nel calendario'); expect(box).toHaveTextContent('X (giorno intero)'); expect(box).toHaveTextContent('M e P (mezza giornata)'); expect(box).toHaveTextContent('COR');
+    costs = { rows: [] }; await openMonth(); expect(within(month()).getByRole('columnheader', { name: 'Costo (gg × COR)' })).toBeInTheDocument(); const box = overview(); expect(box).toHaveTextContent('Nessuna giornata di lavoro nel calendario'); expect(box).toHaveTextContent('L (giorno intero)'); expect(box).toHaveTextContent('LM e LP (mezza giornata)'); expect(box).toHaveTextContent('COR');
     expect(within(box).queryByLabelText(/Costo totale/)).toBeNull(); expect(box.textContent).not.toMatch(/0,00/);
   });
   test('con gli ambiti scelti e nessuna giornata, il messaggio dice per quali ambiti', async () => {
     costs = { rows: [{ memberId: 1, month: nowKey(), days: 5, cost: 100 }] }; await openMonth(); expect(within(overview()).getByLabelText(/Costo totale/)).toBeInTheDocument();
     const group = screen.getByRole('group', { name: 'Ambiti' }); fireEvent.click(within(group).getByRole('button', { name: /^Filtra ambiti:/ })); const dialog = screen.getByRole('dialog', { name: 'Seleziona valori filtro' }); fireEvent.click(within(dialog).getByLabelText('Senza ambito')); fireEvent.keyDown(dialog, { key: 'Escape' });
-    expect(overview()).toHaveTextContent('Nessuna giornata lavorata nel calendario per Senza ambito');
+    expect(overview()).toHaveTextContent('Nessuna giornata di lavoro nel calendario per Senza ambito');
   });
   test('i costi di altri mesi non entrano nel totale', async () => {
     costs = { rows: [{ memberId: 1, month: nowKey(), days: 1, cost: 100 }, { memberId: 1, month: '1999-01', days: 9, cost: 99999 }] }; await openMonth(); expect(within(overview()).getByLabelText(/Costo totale/).textContent.replace(/\s/g, ' ')).toMatch(/100,00/); expect(document.querySelector('.abs').textContent).not.toContain('99.999');
@@ -441,5 +441,62 @@ describe('Riepilogo del periodo: assenze, lavorati o entrambe', () => {
   });
   test('chi non ha lavorati (server vecchio) vede zero, senza errori', async () => {
     mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Trimestre' })); const summary = await screen.findByRole('region', { name: 'Riepilogo del periodo' }); view(summary, 'Lavorati'); expect(foot(summary).every(v => v === '–')).toBe(true);
+  });
+});
+
+describe('giorni di lavoro L, LM, LP: si inseriscono come gli altri tipi', () => {
+  test('la legenda e il pennello offrono L, LM e LP accanto alle assenze, con il loro nome', async () => {
+    mount(); await waitGrid(); const legend = screen.getByLabelText('Legenda e pennello'); [['L', 'Lavoro'], ['LM', 'Lavoro mattina'], ['LP', 'Lavoro pomeriggio']].forEach(([code, name]) => expect(within(legend).getByRole('button', { name: `${code} ${name}` })).toBeInTheDocument());
+  });
+  test('scegliendo «Lavoro» un clic su un giorno inserisce una L', async () => {
+    mount(); await waitGrid(); fireEvent.click(within(screen.getByLabelText('Legenda e pennello')).getByRole('button', { name: 'L Lavoro' })); fireEvent.click(cellOf('Anna Rossi', weekday));
+    await waitFor(() => expect(service.setAbsenceDay).toHaveBeenCalledWith(1, expect.any(String), 'L')); await waitFor(() => expect(cellOf('Anna Rossi', weekday)).toHaveTextContent('L'));
+  });
+  test('«LM» e «LP» si inseriscono allo stesso modo', async () => {
+    mount(); await waitGrid(); fireEvent.click(within(screen.getByLabelText('Legenda e pennello')).getByRole('button', { name: /Lavoro mattina/ })); fireEvent.click(cellOf('Anna Rossi', weekday)); await waitFor(() => expect(service.setAbsenceDay).toHaveBeenCalledWith(1, expect.any(String), 'LM'));
+  });
+});
+
+describe('X → L: da X, M e P dell\'import ai giorni di lavoro', () => {
+  const people = [{ memberId: 1, name: 'Anna Rossi', x: 7, m: 1, p: 0, days: 7.5 }, { memberId: 2, name: 'Luca Verdi', x: 3, m: 0, p: 1, days: 3.5 }];
+  const info = { applied: false, rows: 12, days: 11, people, keptAsHoliday: 4 };
+  const open = async () => { mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'X → L' })); return screen.findByRole('dialog', { name: 'Da X a giorni di lavoro' }); };
+  test('il pulsante c\'è solo per chi può modificare tutto (Admin e SuperAdmin)', async () => {
+    mount(); await waitGrid(); expect(screen.getByRole('button', { name: 'X → L' })).toBeInTheDocument(); cleanup(); canEdit = false; mount(); await waitGrid(); expect(screen.queryByRole('button', { name: 'X → L' })).toBeNull();
+  });
+  test('si apre guardando cosa cambierebbe, senza scrivere niente: quante righe, quante giornate, per chi', async () => {
+    service.convertImportedDays.mockResolvedValue(info); const dialog = await open(); await within(dialog).findByText(/giorni diventano giorni di lavoro/); expect(service.convertImportedDays).toHaveBeenCalledTimes(1); expect(service.convertImportedDays).toHaveBeenCalledWith(false);
+    expect(dialog).toHaveTextContent('12 giorni diventano giorni di lavoro, per 11 giornate'); expect(dialog).toHaveTextContent('4 giorni inseriti a mano restano ferie');
+    const rows = [...dialog.querySelectorAll('tbody tr')].map(r => [...r.querySelectorAll('th,td')].map(c => c.textContent)); expect(rows).toEqual([['Anna Rossi', '7', '1', '', '7,5'], ['Luca Verdi', '3', '', '1', '3,5']]);
+  });
+  test('spiega che le X messe a mano non cambiano, e che si può rifare', async () => {
+    service.convertImportedDays.mockResolvedValue(info); const dialog = await open(); await within(dialog).findByText(/giorni diventano/); expect(dialog).toHaveTextContent('Le X, M e P che hai inserito tu restano ferie e permessi'); expect(dialog).toHaveTextContent('Si può rifare quando vuoi');
+  });
+  test('«Converti» applica, dice il risultato e ricarica il calendario', async () => {
+    service.convertImportedDays.mockResolvedValueOnce(info).mockResolvedValueOnce({ ...info, applied: true }); const dialog = await open(); const button = await within(dialog).findByRole('button', { name: 'Converti 12 giorni' }); const before = service.getAbsences.mock.calls.length; fireEvent.click(button);
+    expect(await within(dialog).findByText(/Fatto: 12 giorni convertiti in giorni di lavoro \(11 giornate\)/)).toBeInTheDocument(); expect(service.convertImportedDays).toHaveBeenLastCalledWith(true); await waitFor(() => expect(service.getAbsences.mock.calls.length).toBeGreaterThan(before));
+    expect(within(dialog).queryByRole('button', { name: /Converti/ })).toBeNull(); expect(within(dialog).getByRole('button', { name: 'Chiudi' })).toBeInTheDocument();
+  });
+  test('mentre converte, il pulsante è spento e non si può cliccare due volte', async () => {
+    let release; service.convertImportedDays.mockImplementation(apply => (apply ? new Promise(resolve => { release = () => resolve({ ...info, applied: true }); }) : Promise.resolve(info))); const dialog = await open(); fireEvent.click(await within(dialog).findByRole('button', { name: 'Converti 12 giorni' }));
+    const busy = within(dialog).getByRole('button', { name: 'Converto…' }); expect(busy).toBeDisabled(); expect(within(dialog).getByRole('button', { name: 'Annulla' })).toBeDisabled(); fireEvent.click(busy); expect(service.convertImportedDays.mock.calls.filter(c => c[0] === true)).toHaveLength(1);
+    release(); expect(await within(dialog).findByText(/Fatto:/)).toBeInTheDocument();
+  });
+  test('«Annulla» chiude senza convertire niente', async () => {
+    service.convertImportedDays.mockResolvedValue(info); const dialog = await open(); await within(dialog).findByText(/giorni diventano/); fireEvent.click(within(dialog).getByRole('button', { name: 'Annulla' })); expect(screen.queryByRole('dialog', { name: 'Da X a giorni di lavoro' })).toBeNull(); expect(service.convertImportedDays).not.toHaveBeenCalledWith(true);
+  });
+  test('se non c\'è niente da convertire lo dice e non offre il pulsante', async () => {
+    service.convertImportedDays.mockResolvedValue({ applied: false, rows: 0, days: 0, people: [], keptAsHoliday: 2 }); const dialog = await open(); expect(await within(dialog).findByText(/Non c'è niente da convertire/)).toBeInTheDocument(); expect(dialog).toHaveTextContent('2 giorni inseriti a mano restano ferie'); expect(within(dialog).queryByRole('button', { name: /Converti/ })).toBeNull();
+  });
+  test('un errore del server è mostrato e non si converte niente', async () => {
+    service.convertImportedDays.mockRejectedValue(new Error('Non hai il permesso')); const dialog = await open(); expect(await within(dialog).findByRole('alert')).toHaveTextContent('Non hai il permesso'); expect(within(dialog).queryByRole('button', { name: /Converti/ })).toBeNull();
+  });
+  test('se la conversione fallisce lo dice e si può riprovare; mentre lavora il pulsante è spento', async () => {
+    let fail = true; service.convertImportedDays.mockImplementation(async apply => { if (!apply) return info; if (fail) { fail = false; throw new Error('Errore di rete'); } return { ...info, applied: true }; });
+    const dialog = await open(); const button = await within(dialog).findByRole('button', { name: 'Converti 12 giorni' }); fireEvent.click(button); expect(await within(dialog).findByRole('alert')).toHaveTextContent('Errore di rete'); expect(within(dialog).getByRole('button', { name: 'Converti 12 giorni' })).toBeEnabled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Converti 12 giorni' })); expect(await within(dialog).findByText(/Fatto:/)).toBeInTheDocument();
+  });
+  test('un 401 avvisa l\'app (sessione scaduta)', async () => {
+    const onUnauthorized = jest.fn(); service.convertImportedDays.mockRejectedValue(new Error('401')); render(<AbsencesPanel ambienteId={1} members={members} onUnauthorized={onUnauthorized} />); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'X → L' })); await waitFor(() => expect(onUnauthorized).toHaveBeenCalled());
   });
 });

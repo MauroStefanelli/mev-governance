@@ -19,7 +19,13 @@ public static class AbsenceCalendar
         new AbsenceKind("RP", "Recupero PIP",   1.0m, "recupero", "C9A0DC"),
         new AbsenceKind("RF", "Recupero ferie", 1.0m, "recupero", "F4B183"),
         new AbsenceKind("SP", "Santo Patrono",  1.0m, "patrono",  "FF99CC"),
+        // Giorni di LAVORO (non sono assenze): L giorno intero, LM mattina, LP pomeriggio. Stanno nel gruppo «lavoro»: non entrano in ferie, recuperi, patrono ne' disponibili, e sono quelli che hanno un costo.
+        new AbsenceKind("L",  "Lavoro",          1.0m, "lavoro",   "5B9BD5"),
+        new AbsenceKind("LM", "Lavoro mattina",  0.5m, "lavoro",   "9BC2E6"),
+        new AbsenceKind("LP", "Lavoro pomeriggio", 0.5m, "lavoro", "BDD7EE"),
     };
+    public const string WorkGroup = "lavoro";
+    public static bool IsWork(string? code) => string.Equals(Find(code)?.Group, WorkGroup, StringComparison.Ordinal);
     public static AbsenceKind? Find(string? code) => Kinds.FirstOrDefault(k => string.Equals(k.Code, (code ?? "").Trim(), StringComparison.OrdinalIgnoreCase));
 
     // ---- festivita' nazionali italiane (calcolate: nessuna tabella da tenere aggiornata) ----
@@ -60,7 +66,7 @@ public static class AbsenceCalendar
     // «Lavorati»: le giornate segnate dall'import del foglio «Costo Team» (X e M con Source = «import»). Sono giorni LAVORATI, non assenze: non entrano in ferie, recuperi, patrono, totale ne' disponibili.
     public record Totals(decimal Ferie, decimal Recuperi, decimal Patrono, decimal Assenze, int WorkingDays, decimal Available, decimal Worked = 0);
     public const string ImportSource = "import";
-    public static bool IsWorkedDay(TeamAbsence a) => string.Equals(a.Source, ImportSource, StringComparison.Ordinal);
+    public static bool IsWorkedDay(TeamAbsence a) => IsWork(a.Kind);                  // un giorno e' «lavorato» se il suo TIPO e' di lavoro (L, LM, LP): non dipende da chi l'ha messo
     public static Totals TotalsFor(IEnumerable<TeamAbsence> absences, DateOnly from, DateOnly to, IReadOnlyDictionary<DateOnly, string> holidays)
     {
         decimal ferie = 0, recuperi = 0, patrono = 0, worked = 0;

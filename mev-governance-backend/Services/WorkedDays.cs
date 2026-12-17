@@ -9,8 +9,8 @@ public record WorkedMonth(int MemberId, string Month, decimal Days, decimal? Cos
 
 public static class WorkedDays
 {
-    /// <summary>I tipi di giorno che contano come giornata lavorata, con il loro peso. Recuperi (RP, RF) e Santo Patrono (SP) no: non sono giornate lavorate.</summary>
-    public static decimal Weight(string? kind) => (kind ?? "").Trim().ToUpperInvariant() switch { "X" => 1m, "M" => 0.5m, "P" => 0.5m, _ => 0m };
+    /// <summary>I tipi di giorno che contano come giornata lavorata, con il loro peso: L (lavoro) 1, LM e LP (mezza giornata) 0,5. Ferie e permessi (X, M, P), recuperi (RP, RF) e Santo Patrono (SP) no: non sono giornate lavorate e non costano.</summary>
+    public static decimal Weight(string? kind) => (kind ?? "").Trim().ToUpperInvariant() switch { "L" => 1m, "LM" => 0.5m, "LP" => 0.5m, _ => 0m };
 
     /// <summary>Il costo di una quantita' di giornate: giornate x COR, a due decimali (mezzo centesimo verso l'alto, come nel browser). Senza COR (vuoto o zero) il costo non c'e': non si inventa zero.</summary>
     public static decimal? Cost(decimal days, decimal? cor) => cor is > 0 ? Math.Round(days * cor.Value, 2, MidpointRounding.AwayFromZero) : null;      // mezzo centesimo verso l'alto: lo stesso arrotondamento che usa il browser

@@ -1844,6 +1844,8 @@ const absenceWrite = async (path, method, body, fallback) => {
 };
 export const setAbsenceDay = (memberId, day, kind) => absenceWrite("day", "PUT", { memberId, day, kind: kind || null }, "Salvataggio non riuscito");
 export const setAbsenceRange = (memberId, from, to, kind, overwriteExisting = false) => absenceWrite("range", "PUT", { memberId, from, to, kind: kind || null, overwriteExisting }, "Salvataggio non riuscito");
+// Le X, M e P create dall'import «Costo Team» diventano giorni di lavoro (L, LM, LP). Senza «apply» mostra solo cosa cambierebbe.
+export const convertImportedDays = (apply = false) => absenceWrite("convert-import", "POST", { apply: !!apply }, "Conversione non riuscita");
 export const addTeamHoliday = (day, name) => absenceWrite("holidays", "POST", { day, name }, "Festività non salvata");
 export const deleteTeamHoliday = (id) => absenceWrite(`holidays/${id}`, "DELETE", undefined, "Festività non eliminata");
 const absenceForm = (file, extra = {}) => { const form = new FormData(); form.append("file", file); Object.entries(extra).forEach(([key, value]) => form.append(key, typeof value === "string" ? value : String(value))); return form; };
