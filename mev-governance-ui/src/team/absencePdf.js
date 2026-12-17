@@ -13,7 +13,7 @@ export function pdfModel(data, { now = new Date() } = {}) {
     title: 'Ferie e permessi', subtitle: [contract ? `Contratto ${contract}` : '', subject, `Aggiornato al ${stamp}`].filter(Boolean).join(' · '),
     fileName: `${fileStem(data.from, data.to)}.pdf`,
     months: data.months.map(month => ({ label: month.label, workingDays: month.workingDays, holidays: month.days.filter(d => d.holiday).map(d => `${d.day}: ${d.holiday}`), month })),
-    summary: summarize(data.months), legend: data.kinds,
+    summary: summarize(data.months, { withWorked: false }), legend: data.kinds,
   };
 }
 

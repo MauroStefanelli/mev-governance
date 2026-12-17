@@ -52,7 +52,7 @@ test('un clic inserisce il tipo scelto (di default giorno intero) e la griglia s
 test('si sceglie il pennello «Mattina» e un clic inserisce M, che pesa mezza giornata nei totali', async () => {
   mount(); await waitGrid(); fireEvent.click(within(screen.getByLabelText('Legenda e pennello')).getByRole('button', { name: /Mattina/ })); fireEvent.click(cellOf('Anna Rossi', weekday));
   await waitFor(() => expect(service.setAbsenceDay).toHaveBeenCalledWith(1, expect.any(String), 'M')); await waitFor(() => expect(cellOf('Anna Rossi', weekday)).toHaveTextContent('M'));
-  const row = cellOf('Anna Rossi', weekday).closest('tr'); expect(within(row).getAllByRole('cell').slice(-6).map(c => c.textContent)).toEqual(['0,5', '–', '–', '0,5', '19,5', '–']);       // ferie, recuperi, patrono, totale, disponibili, lavorati
+  const row = cellOf('Anna Rossi', weekday).closest('tr'); expect(within(row).getAllByRole('cell').slice(-5).map(c => c.textContent)).toEqual(['0,5', '–', '–', '19,5', '–']);       // ferie, recuperi, patrono, disponibili, lavorati
 });
 test('un secondo clic con lo stesso tipo lo toglie, e con la gomma si toglie qualunque tipo', async () => {
   cells = { 1: { [weekday]: 'X', [nextWeekday]: 'P' } }; mount(); await waitGrid();
@@ -139,7 +139,8 @@ test('un errore di caricamento è mostrato con il motivo del server', async () =
 });
 test('ogni cella ha un nome accessibile con persona, giorno e tipo, e i totali hanno intestazioni', async () => {
   cells = { 1: { [weekday]: 'RP' } }; mount(); await waitGrid(); expect(cellOf('Anna Rossi', weekday)).toHaveAccessibleName(new RegExp(`Anna Rossi, ${weekday} .*Recupero PIP`));
-  ['Ferie e perm.', 'Recuperi', 'Patrono', 'Totale', 'Disponibili'].forEach(label => expect(screen.getAllByRole('columnheader', { name: label }).length).toBeGreaterThan(0));
+  ['Ferie e perm.', 'Recuperi', 'Patrono', 'Disponibili', 'Lavorati'].forEach(label => expect(screen.getAllByRole('columnheader', { name: label }).length).toBeGreaterThan(0));
+  expect(within(monthSections()[0]).queryByRole('columnheader', { name: 'Totale' })).toBeNull();          // la colonna «Totale» (somma delle sole assenze, quasi sempre vuota) non c'è più nella griglia del mese
 });
 test('cambiando contratto (ambiente) la griglia si ricarica', async () => {
   const { rerender } = mount(); await waitGrid(); const before = service.getAbsences.mock.calls.length; rerender(<AbsencesPanel ambienteId={2} members={members} onUnauthorized={jest.fn()} />); await waitFor(() => expect(service.getAbsences.mock.calls.length).toBeGreaterThan(before));
@@ -261,7 +262,7 @@ describe('la mia riga è la prima e si vede', () => {
   });
   test('il riepilogo del periodo non cambia (resta ordinato per ambito)', async () => {
     canEdit = false; me = { memberId: 2, name: 'Luca Verdi', status: 'ok' }; mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Trimestre' })); const summary = await screen.findByRole('region', { name: 'Riepilogo del periodo' });
-    expect(within(summary).getAllByRole('rowheader').map(h => h.textContent)).toEqual(['Anna Rossi', 'Luca Verdi']);
+    expect([...summary.querySelectorAll('tbody th')].map(h => h.textContent)).toEqual(['Anna Rossi', 'Luca Verdi']);
   });
 });
 
@@ -357,14 +358,88 @@ describe('giorni lavorati: una colonna a parte, non sono ferie', () => {
   test('c\'è la colonna «Lavorati», per tutti, dopo «Disponibili» (e prima del costo)', async () => {
     const section = await open(); const headers = [...section.querySelectorAll('thead tr')[0].querySelectorAll('th')].map(h => h.textContent); expect(headers.indexOf('Lavorati')).toBe(headers.indexOf('Disponibili') + 1); expect(headers.indexOf('Lavorati')).toBe(headers.length - 1);
   });
-  test('un giorno lavorato è nella colonna «Lavorati» e NON in «Ferie e perm.», «Totale» e «Disponibili»', async () => {
+  test('un giorno lavorato è nella colonna «Lavorati» e NON in «Ferie e perm.» né in «Disponibili»', async () => {
     service.getAbsences.mockImplementation(async (from, to) => { const [fy, fm] = from.split('-').map(Number); const m = monthFor(fy, fm); m.rows[0] = { ...m.rows[0], totals: { ferie: 1, recuperi: 0, patrono: 0, assenze: 1, workingDays: 20, available: 19, worked: 7.5 } }; return { from, to, contract: 'C', kinds, months: [m], customHolidays: [], canEdit, me }; });
-    const section = await open(); const row = within(section).getByText('Anna Rossi').closest('tr'); expect(within(row).getAllByRole('cell').slice(-6).map(c => c.textContent)).toEqual(['1', '–', '–', '1', '19', '7,5']);
+    const section = await open(); const row = within(section).getByText('Anna Rossi').closest('tr'); const heads = [...section.querySelectorAll('thead tr')[0].querySelectorAll('th')].map(h => h.textContent); const tail = heads.slice(heads.indexOf('Ferie e perm.')); const values = [...row.querySelectorAll('td.abs-t')].map(c => c.textContent);
+    expect(Object.fromEntries(tail.map((h, i) => [h, values[i]]))).toMatchObject({ 'Ferie e perm.': '1', Recuperi: '–', Patrono: '–', Disponibili: '19', Lavorati: '7,5' });
   });
   test('se il server non manda i lavorati (server vecchio) la colonna è vuota e non si rompe niente', async () => {
     const section = await open(); const row = within(section).getByText('Anna Rossi').closest('tr'); expect(within(row).getAllByRole('cell').slice(-1)[0].textContent).toBe('–');
   });
   test('i titoli di gruppo coprono anche la colonna «Lavorati»', async () => {
     const section = await open(); const cellsInRow = section.querySelector('tbody tr:not(.abs-group)').querySelectorAll('th,td').length; expect(Number(section.querySelector('tr.abs-group th').getAttribute('colspan'))).toBe(cellsInRow);
+  });
+});
+
+describe('la colonna «Totale» è stata tolta dalla griglia del mese, non dal riepilogo del periodo', () => {
+  test('nella griglia mensile non c\'è l\'intestazione «Totale» e ogni riga ha una cella in meno', async () => {
+    render(<AbsencesPanel ambienteId={1} members={members} onUnauthorized={() => {}} />); await waitFor(() => expect(monthSections().length).toBeGreaterThan(0)); const section = monthSections()[0];
+    const heads = [...section.querySelectorAll('thead tr')[0].querySelectorAll('th')].map(h => h.textContent); expect(heads).not.toContain('Totale'); expect(heads.slice(heads.indexOf('Ferie e perm.'))).toEqual(['Ferie e perm.', 'Recuperi', 'Patrono', 'Disponibili', 'Lavorati'].concat(heads.includes('Costo (gg × COR)') ? ['Costo (gg × COR)'] : []));
+    const dayCount = section.querySelectorAll('thead tr')[1].querySelectorAll('th').length; const row = section.querySelector('tbody tr:not(.abs-group)'); expect(row.querySelectorAll('th,td').length).toBe(1 + dayCount + 5 + (heads.includes('Costo (gg × COR)') ? 1 : 0));          // nome + giorni + ferie, recuperi, patrono, disponibili, lavorati (+ costo)
+    expect(Number(section.querySelector('tr.abs-group th').getAttribute('colspan'))).toBe(row.querySelectorAll('th,td').length);
+  });
+  test('il riepilogo del periodo (più mesi) mantiene la sua colonna «Totale»: somma i mesi', async () => {
+    render(<AbsencesPanel ambienteId={1} members={members} onUnauthorized={() => {}} />); await waitFor(() => expect(monthSections().length).toBeGreaterThan(0)); fireEvent.click(screen.getByRole('button', { name: 'Trimestre' })); const summary = await screen.findByRole('region', { name: 'Riepilogo del periodo' });
+    expect(within(summary).getByRole('columnheader', { name: 'Totale' })).toBeInTheDocument();
+  });
+});
+
+describe('i titoli di gruppo e la riga vuota coprono esattamente tutte le colonne', () => {
+  const width = section => [...section.querySelectorAll('tbody tr:not(.abs-group):not(:has(.abs-empty))')][0].querySelectorAll('th,td').length;
+  test('«La mia riga» e i gruppi per ambito hanno lo stesso colspan delle righe dei dati', async () => {
+    canEdit = false; me = { memberId: 2, name: 'Luca Verdi', status: 'ok' }; mount(); await waitGrid(); const section = monthSections()[0]; const full = width(section);
+    expect(Number(screen.getByText('La mia riga').getAttribute('colspan'))).toBe(full); [...section.querySelectorAll('tr.abs-group th')].forEach(th => expect(Number(th.getAttribute('colspan'))).toBe(full));
+  });
+  test('la riga «Nessuna risorsa attiva in questo mese» occupa tutta la larghezza della tabella', async () => {
+    service.getAbsences.mockImplementation(async (from, to) => ({ from, to, contract: 'C', kinds, months: [{ ...monthFor(2026, 3), rows: [] }], customHolidays: [], canEdit, me })); mount(); const empty = await screen.findByText(/Nessuna risorsa attiva in questo mese/);
+    const section = empty.closest('section'); const dayCells = section.querySelectorAll('thead tr')[1].querySelectorAll('th').length; const fixed = [...section.querySelectorAll('thead tr')[0].querySelectorAll('th')].filter(h => h.hasAttribute('rowspan')).length; expect(Number(empty.getAttribute('colspan'))).toBe(dayCells + fixed);          // i giorni + «Risorsa» e le colonne dei totali (tutte a due righe di intestazione)
+  });
+});
+
+describe('Riepilogo del periodo: assenze, lavorati o entrambe', () => {
+  const withTotals = (ferie, worked) => ({ ferie, recuperi: 0, patrono: 0, assenze: ferie, workingDays: 20, available: 20 - ferie, worked });
+  const setup = async () => {
+    service.getAbsences.mockImplementation(async (from, to) => {
+      const [fy, fm] = from.split('-').map(Number); const [ty, tm] = to.split('-').map(Number); const months = [];
+      for (let i = fy * 12 + fm - 1; i <= ty * 12 + tm - 1; i++) { const m = monthFor(Math.floor(i / 12), (i % 12) + 1); const k = i - (fy * 12 + fm - 1); m.rows = [{ ...m.rows[0], memberId: 1, name: 'Anna Rossi', totals: withTotals(1 + k, 7 + k) }, { ...m.rows[1], memberId: 2, name: 'Luca Verdi', totals: withTotals(0, 10) }]; months.push(m); }
+      return { from, to, contract: 'C', kinds, months, customHolidays: [], canEdit, me };
+    });
+    mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Trimestre' })); return screen.findByRole('region', { name: 'Riepilogo del periodo' });
+  };
+  const table = summary => summary.querySelector('table'); const body = summary => [...summary.querySelectorAll('tbody tr')].map(r => [...r.querySelectorAll('th,td')].map(c => c.textContent)); const foot = summary => [...summary.querySelectorAll('tfoot td')].map(c => c.textContent);
+  const view = (summary, name) => fireEvent.click(within(summary).getByRole('button', { name }));
+  test('di partenza mostra le assenze, come prima, con un selettore sopra la tabella', async () => {
+    const summary = await setup(); const group = within(summary).getByRole('group', { name: 'Cosa mostrare nel riepilogo' }); expect(within(group).getAllByRole('button').map(b => b.textContent)).toEqual(['Assenze', 'Lavorati', 'Entrambe']); expect(within(group).getByRole('button', { name: 'Assenze' })).toHaveAttribute('aria-pressed', 'true');
+    expect(body(summary)[0].slice(-1)).toEqual([String(1 + 2 + 3).replace('6', '6')]); expect(table(summary)).toHaveAccessibleName('Riepilogo del periodo: Assenze'); expect(summary.querySelector('thead').textContent).toContain('Totale');
+  });
+  test('«Lavorati» mostra i giorni lavorati per persona e mese, e il totale del periodo', async () => {
+    const summary = await setup(); view(summary, 'Lavorati'); expect(table(summary)).toHaveAccessibleName('Riepilogo del periodo: Lavorati'); const rows = body(summary); expect(rows[0].slice(1)).toEqual(['7', '8', '9', '24']); expect(rows[1].slice(1)).toEqual(['10', '10', '10', '30']);
+  });
+  test('«Entrambe» mostra assenze e lavorati nello stesso mese: due colonne per mese e due per il periodo', async () => {
+    const summary = await setup(); view(summary, 'Entrambe'); const heads = [...summary.querySelectorAll('thead tr')[1].querySelectorAll('th')].map(h => h.textContent); expect(heads).toEqual(['Ass.', 'Lav.', 'Ass.', 'Lav.', 'Ass.', 'Lav.', 'Ass.', 'Lav.']);
+    const rows = body(summary); expect(rows[0].slice(1)).toEqual(['1', '7', '2', '8', '3', '9', '6', '24']); expect(rows[1].slice(1)).toEqual(['–', '10', '–', '10', '–', '10', '–', '30']);
+  });
+  test('l\'ultima riga somma ogni mese e il periodo, in tutte e tre le viste', async () => {
+    const summary = await setup(); expect(foot(summary)).toEqual(['1', '2', '3', '6']); view(summary, 'Lavorati'); expect(foot(summary)).toEqual(['17', '18', '19', '54']); view(summary, 'Entrambe'); expect(foot(summary)).toEqual(['1', '17', '2', '18', '3', '19', '6', '54']);
+  });
+  test('si può tornare alle assenze, e la scelta non tocca le griglie dei mesi', async () => {
+    const summary = await setup(); const before = monthSections().length; view(summary, 'Entrambe'); view(summary, 'Assenze'); expect(table(summary)).toHaveAccessibleName('Riepilogo del periodo: Assenze'); expect(monthSections().length).toBe(before); expect(within(summary).getByRole('button', { name: 'Assenze' })).toHaveAttribute('aria-pressed', 'true');
+  });
+  test('la riga «Nessuna risorsa» occupa tutta la larghezza in ogni vista', async () => {
+    service.getAbsences.mockImplementation(async (from, to) => { const [fy, fm] = from.split('-').map(Number); const [ty, tm] = to.split('-').map(Number); const months = []; for (let i = fy * 12 + fm - 1; i <= ty * 12 + tm - 1; i++) months.push({ ...monthFor(Math.floor(i / 12), (i % 12) + 1), rows: [] }); return { from, to, contract: 'C', kinds, months, customHolidays: [], canEdit, me }; });
+    mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Trimestre' })); const summary = await screen.findByRole('region', { name: 'Riepilogo del periodo' }); const expected = { Assenze: 5, Lavorati: 5, Entrambe: 9 };
+    Object.entries(expected).forEach(([name, cols]) => { view(summary, name); expect(Number(summary.querySelector('td.abs-empty').getAttribute('colspan'))).toBe(cols); });
+  });
+  test('la colonna «Risorsa» e le intestazioni dei mesi occupano le due righe di intestazione quando si vedono entrambe', async () => {
+    const summary = await setup(); const head = () => [...summary.querySelectorAll('thead tr')[0].querySelectorAll('th')]; expect(head()[0].getAttribute('rowspan')).toBe('1'); view(summary, 'Entrambe'); expect(head()[0].getAttribute('rowspan')).toBe('2');
+    expect(head().slice(1, 4).map(h => h.getAttribute('colspan'))).toEqual(['2', '2', '2']); expect(summary.querySelectorAll('thead tr')).toHaveLength(2); view(summary, 'Lavorati'); expect(summary.querySelectorAll('thead tr')).toHaveLength(1);
+  });
+  test('le somme con decimali non mostrano errori di virgola mobile (0,1 + 0,1 + 0,1 = 0,3 e non 0,30000000000000004)', async () => {
+    service.getAbsences.mockImplementation(async (from, to) => { const [fy, fm] = from.split('-').map(Number); const [ty, tm] = to.split('-').map(Number); const months = []; for (let i = fy * 12 + fm - 1; i <= ty * 12 + tm - 1; i++) { const m = monthFor(Math.floor(i / 12), (i % 12) + 1); const r = (id, name) => ({ ...m.rows[0], memberId: id, name, totals: { ferie: 0, recuperi: 0, patrono: 0, assenze: 0, workingDays: 20, available: 20, worked: 0.1 } }); m.rows = [r(1, 'Anna Rossi'), r(2, 'Luca Verdi'), r(3, 'Zeno Neri')]; months.push(m); } return { from, to, contract: 'C', kinds, months, customHolidays: [], canEdit, me }; });
+    mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Trimestre' })); const summary = await screen.findByRole('region', { name: 'Riepilogo del periodo' }); view(summary, 'Lavorati'); expect(foot(summary)).toEqual(['0,3', '0,3', '0,3', '0,9']);
+    expect(summary.querySelector('tfoot').textContent).not.toMatch(/0,30000|0,89999|0,90000/);
+  });
+  test('chi non ha lavorati (server vecchio) vede zero, senza errori', async () => {
+    mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Trimestre' })); const summary = await screen.findByRole('region', { name: 'Riepilogo del periodo' }); view(summary, 'Lavorati'); expect(foot(summary).every(v => v === '–')).toBe(true);
   });
 });

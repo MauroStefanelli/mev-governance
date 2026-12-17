@@ -119,3 +119,8 @@
 
 /* Giorni lavorati (dall'import «Costo Team»): una colonna a parte, per non confonderli con le ferie */
 .abs-worked { min-width: 70px; text-align: right; background: #f0f9ff; color: #075985; }
+
+/* Riepilogo del periodo: scelta tra assenze, lavorati o entrambe, e riga dei totali */
+.abs-sumviews { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0 10px; }
+.abs-sub { font-size: 10.5px; font-weight: 700; text-align: center; min-width: 38px; }
+.abs-sum-total th, .abs-sum-total td { background: #eef2f7; border-top: 2px solid #cbd5e1; }

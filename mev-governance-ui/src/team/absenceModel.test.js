@@ -33,6 +33,12 @@ describe('riepilogo del periodo', () => {
   const row = (memberId, name, ambito, ferie, recuperi = 0, patrono = 0) => ({ memberId, name, ambito, cells: {}, totals: { ferie, recuperi, patrono, assenze: ferie + recuperi + patrono, available: 10, workingDays: 20 } });
   const months = [{ year: 2026, month: 1, rows: [row(1, 'Zeta', 'B', 2), row(2, 'Anna', 'A', 1.5, 1)] }, { year: 2026, month: 2, rows: [row(1, 'Zeta', 'B', 3, 0, 1)] }];
   test('somma i mesi per persona senza ricalcolare i giorni', () => { const sum = summarize(months); const zeta = sum.find(p => p.memberId === 1); expect(zeta.assenze).toBe(6); expect(zeta.ferie).toBe(5); expect(zeta.patrono).toBe(1); expect(zeta.perMonth['2026-1']).toBe(2); expect(zeta.perMonth['2026-2']).toBe(4); });
+  test('con i lavorati: per persona e mese, accanto alle assenze; senza (come nel PDF per il cliente) restano a zero', () => {
+    const withWorked = [{ year: 2026, month: 1, rows: [{ memberId: 1, name: 'Zeta', ambito: 'A', totals: { ferie: 1, recuperi: 0, patrono: 0, assenze: 1, worked: 7.5 } }] }, { year: 2026, month: 2, rows: [{ memberId: 1, name: 'Zeta', ambito: 'A', totals: { ferie: 0, recuperi: 0, patrono: 0, assenze: 0, worked: 3 } }] }];
+    const p = summarize(withWorked)[0]; expect(p.workedPerMonth).toEqual({ '2026-1': 7.5, '2026-2': 3 }); expect(p.worked).toBe(10.5); expect(p.assenze).toBe(1); expect(p.perMonth).toEqual({ '2026-1': 1, '2026-2': 0 });
+    const q = summarize(withWorked, { withWorked: false })[0]; expect(q.worked).toBe(0); expect(q.workedPerMonth).toEqual({ '2026-1': 0, '2026-2': 0 }); expect(q.assenze).toBe(1);
+    expect(summarize([{ year: 2026, month: 1, rows: [{ memberId: 2, name: 'Senza', ambito: null, totals: { ferie: 0, recuperi: 0, patrono: 0, assenze: 0 } }] }])[0].worked).toBe(0);
+  });
   test('ordina per ambito poi per nome, e chi non ha ambito va in fondo', () => { const sum = summarize([{ year: 2026, month: 1, rows: [row(3, 'Mario', null, 1), row(1, 'Zeta', 'B', 1), row(2, 'Anna', 'A', 1)] }]); expect(sum.map(p => p.name)).toEqual(['Anna', 'Zeta', 'Mario']); });
   test('una persona presente in un solo mese ha il totale di quel mese; dati mancanti non rompono', () => { expect(summarize(months).find(p => p.memberId === 2).assenze).toBe(2.5); expect(summarize(undefined)).toEqual([]); expect(summarize([{ year: 2026, month: 1 }])).toEqual([]); });
 });

@@ -62,22 +62,44 @@ const monthId = month => `abs-month-${month.year}-${month.month}`;
 const goToMonth = month => { const target = document.getElementById(monthId(month)); target?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }); target?.focus?.({ preventScroll: true }); };
 
 // Con piu' di un mese la pagina e' lunga: in cima c'e' il quadro dell'intero periodo (persone x mesi) e ogni mese porta alla sua griglia.
+// Si puo' guardare le assenze (ferie, permessi, recuperi, patrono), i giorni lavorati (dall'import «Costo Team») o tutte e due: una persona, un mese, due numeri.
+export const SUMMARY_VIEWS = [['absence', 'Assenze'], ['worked', 'Lavorati'], ['both', 'Entrambe']];
 function PeriodSummary({ months }) {
   const people = useMemo(() => summarize(months), [months]);
+  const [view, setView] = useState('absence');
   const short = month => `${MONTHS_IT[month.month - 1].slice(0, 3)} ${String(month.year).slice(2)}`;
+  const both = view === 'both'; const keyOf = m => `${m.year}-${m.month}`;
+  const total = (pick) => months.map(m => Math.round(people.reduce((n, p) => n + (pick(p, keyOf(m)) || 0), 0) * 100) / 100);
+  const absenceOf = (p, k) => p.perMonth[k]; const workedOf = (p, k) => p.workedPerMonth[k];
+  const sumAbsence = total(absenceOf); const sumWorked = total(workedOf);
+  const sumOf = list => Math.round(list.reduce((n, v) => n + v, 0) * 100) / 100;
+  const cell = (value, kind) => <>{value == null ? '' : kind === 'worked' ? days(value) : days(value)}</>;
   return <section className="abs-month abs-summary" aria-label="Riepilogo del periodo">
-    <h3>Riepilogo del periodo <span className="abs-muted">· {months.length} mesi: giorni di assenza per persona. Tocca un mese per andare alla sua griglia.</span></h3>
-    <div className="abs-scroll"><table className="abs-grid abs-sumtable">
-      <thead><tr><th scope="col" className="abs-name">Risorsa</th>
-        {months.map(m => <th key={`${m.year}-${m.month}`} scope="col" className="abs-sumhead"><button type="button" className="abs-monthlink" aria-label={`Vai a ${m.label}`} onClick={() => goToMonth(m)}>{short(m)}</button></th>)}
-        <th scope="col" className="abs-tot is-strong">Totale</th></tr></thead>
+    <h3>Riepilogo del periodo <span className="abs-muted">· {months.length} mesi: {view === 'absence' ? 'giorni di assenza' : view === 'worked' ? 'giorni lavorati' : 'giorni di assenza e giorni lavorati'} per persona. Tocca un mese per andare alla sua griglia.</span></h3>
+    <div role="group" aria-label="Cosa mostrare nel riepilogo" className="abs-sumviews">
+      {SUMMARY_VIEWS.map(([id, label]) => <button key={id} type="button" className={`abs-chip${view === id ? ' is-on' : ''}`} aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}
+    </div>
+    <div className="abs-scroll"><table className="abs-grid abs-sumtable" aria-label={`Riepilogo del periodo: ${SUMMARY_VIEWS.find(v => v[0] === view)[1]}`}>
+      <thead>
+        <tr><th scope="col" className="abs-name" rowSpan={both ? 2 : 1}>Risorsa</th>
+          {months.map(m => <th key={keyOf(m)} scope="col" className="abs-sumhead" colSpan={both ? 2 : 1}><button type="button" className="abs-monthlink" aria-label={`Vai a ${m.label}`} onClick={() => goToMonth(m)}>{short(m)}</button></th>)}
+          {both ? <th scope="colgroup" colSpan={2} className="abs-tot is-strong">Periodo</th> : <th scope="col" className="abs-tot is-strong">Totale</th>}</tr>
+        {both && <tr>{months.map(m => <React.Fragment key={keyOf(m)}><th scope="col" className="abs-sub" title="Giorni di assenza">Ass.</th><th scope="col" className="abs-sub abs-worked" title="Giorni lavorati">Lav.</th></React.Fragment>)}<th scope="col" className="abs-sub" title="Giorni di assenza nel periodo">Ass.</th><th scope="col" className="abs-sub abs-worked" title="Giorni lavorati nel periodo">Lav.</th></tr>}
+      </thead>
       <tbody>
-        {people.length === 0 && <tr><td className="abs-empty" colSpan={months.length + 2}>Nessuna risorsa nel periodo.</td></tr>}
+        {people.length === 0 && <tr><td className="abs-empty" colSpan={months.length * (both ? 2 : 1) + (both ? 3 : 2)}>Nessuna risorsa nel periodo.</td></tr>}
         {people.map(person => <tr key={person.memberId}>
           <th scope="row" className="abs-name" title={person.name}>{person.name}</th>
-          {months.map(m => { const value = person.perMonth[`${m.year}-${m.month}`]; return <td key={`${m.year}-${m.month}`} className={`abs-t${value ? ' has-days' : ''}`}>{value == null ? '' : days(value)}</td>; })}
-          <td className="abs-t is-strong">{days(person.assenze)}</td></tr>)}
+          {months.map(m => { const k = keyOf(m); const a = person.perMonth[k]; const w = person.workedPerMonth[k]; return both
+            ? <React.Fragment key={k}><td className={`abs-t${a ? ' has-days' : ''}`}>{cell(a, 'absence')}</td><td className={`abs-t abs-worked${w ? ' has-days' : ''}`}>{cell(w, 'worked')}</td></React.Fragment>
+            : view === 'worked' ? <td key={k} className={`abs-t abs-worked${w ? ' has-days' : ''}`}>{cell(w, 'worked')}</td> : <td key={k} className={`abs-t${a ? ' has-days' : ''}`}>{cell(a, 'absence')}</td>; })}
+          {both ? <><td className="abs-t is-strong">{days(person.assenze)}</td><td className="abs-t abs-worked is-strong">{days(person.worked)}</td></> : <td className={`abs-t is-strong${view === 'worked' ? ' abs-worked' : ''}`}>{days(view === 'worked' ? person.worked : person.assenze)}</td>}</tr>)}
       </tbody>
+      {people.length > 0 && <tfoot><tr className="abs-sum-total"><th scope="row" className="abs-name">Totale</th>
+        {months.map((m, i) => both
+          ? <React.Fragment key={keyOf(m)}><td className="abs-t is-strong">{days(sumAbsence[i])}</td><td className="abs-t abs-worked is-strong">{days(sumWorked[i])}</td></React.Fragment>
+          : <td key={keyOf(m)} className={`abs-t is-strong${view === 'worked' ? ' abs-worked' : ''}`}>{days(view === 'worked' ? sumWorked[i] : sumAbsence[i])}</td>)}
+        {both ? <><td className="abs-t is-strong">{days(sumOf(sumAbsence))}</td><td className="abs-t abs-worked is-strong">{days(sumOf(sumWorked))}</td></> : <td className={`abs-t is-strong${view === 'worked' ? ' abs-worked' : ''}`}>{days(sumOf(view === 'worked' ? sumWorked : sumAbsence))}</td>}</tr></tfoot>}
     </table></div>
   </section>;
 }
@@ -130,7 +152,7 @@ function MonthGrid({ month, data, onCell, pending }) {
               if (!canEditRow(data, row.memberId) || off) return <td key={d.day} className={classes} style={style} title={label}>{kind ? kind.code : d.holiday ? 'F' : ''}{kind || d.holiday ? <span className="abs-sr">{label}</span> : null}</td>;
               return <td key={d.day} className={classes} style={style}><button type="button" aria-label={label} title={label} disabled={!!pending} onClick={() => onCell(row, month, d.day, code)}>{kind ? kind.code : ''}</button></td>;
             })}
-            <td className="abs-t">{days(row.totals.ferie)}</td><td className="abs-t">{days(row.totals.recuperi)}</td><td className="abs-t">{days(row.totals.patrono)}</td><td className="abs-t is-strong">{days(row.totals.assenze)}</td><td className="abs-t is-strong">{days(row.totals.available, { dash: false })}</td><td className="abs-t abs-worked" title="Giorni lavorati (dal foglio «Costo Team»): non sono ferie e non tolgono giorni disponibili">{days(row.totals.worked)}</td>{showCost && <CostCell value={costOf(data, row.memberId, month)} />}
+            <td className="abs-t">{days(row.totals.ferie)}</td><td className="abs-t">{days(row.totals.recuperi)}</td><td className="abs-t">{days(row.totals.patrono)}</td><td className="abs-t is-strong">{days(row.totals.available, { dash: false })}</td><td className="abs-t abs-worked" title="Giorni lavorati (dal foglio «Costo Team»): non sono ferie e non tolgono giorni disponibili">{days(row.totals.worked)}</td>{showCost && <CostCell value={costOf(data, row.memberId, month)} />}
           </tr>;
   return <section className="abs-month" id={monthId(month)} tabIndex={-1} aria-label={month.label}>
     <h3>{month.label} <span className="abs-muted">· {month.workingDays} giorni lavorativi</span></h3>
@@ -138,17 +160,17 @@ function MonthGrid({ month, data, onCell, pending }) {
       <thead>
         <tr><th rowSpan={2} className="abs-name">Risorsa</th>
           {month.days.map(d => <th key={d.day} scope="col" className={`abs-d${d.holiday ? ' is-holiday' : d.weekend ? ' is-weekend' : ''}${today === d.day ? ' is-today' : ''}`} title={d.holiday || undefined}>{d.day}</th>)}
-          <th rowSpan={2} className="abs-tot" title="Giorni di ferie e permessi (mezze giornate = 0,5)">Ferie e perm.</th><th rowSpan={2} className="abs-tot" title="Recupero PIP e recupero ferie">Recuperi</th><th rowSpan={2} className="abs-tot" title="Santo Patrono">Patrono</th><th rowSpan={2} className="abs-tot is-strong" title="Ferie, recuperi e patrono insieme">Totale</th><th rowSpan={2} className="abs-tot is-strong" title="Giorni lavorativi meno le assenze">Disponibili</th><th rowSpan={2} className="abs-tot abs-worked" title="Giorni lavorati (dal foglio «Costo Team»): non sono ferie e non tolgono giorni disponibili">Lavorati</th>{showCost && <th rowSpan={2} className="abs-tot abs-cost" title="Costo del mese: giornate lavorate × COR della risorsa (dal foglio «Costo Team»). Lo vedono solo Admin e SuperAdmin.">Costo (gg × COR)</th>}</tr>
+          <th rowSpan={2} className="abs-tot" title="Giorni di ferie e permessi (mezze giornate = 0,5)">Ferie e perm.</th><th rowSpan={2} className="abs-tot" title="Recupero PIP e recupero ferie">Recuperi</th><th rowSpan={2} className="abs-tot" title="Santo Patrono">Patrono</th><th rowSpan={2} className="abs-tot is-strong" title="Giorni lavorativi meno le assenze">Disponibili</th><th rowSpan={2} className="abs-tot abs-worked" title="Giorni lavorati (dal foglio «Costo Team»): non sono ferie e non tolgono giorni disponibili">Lavorati</th>{showCost && <th rowSpan={2} className="abs-tot abs-cost" title="Costo del mese: giornate lavorate × COR della risorsa (dal foglio «Costo Team»). Lo vedono solo Admin e SuperAdmin.">Costo (gg × COR)</th>}</tr>
         <tr>{month.days.map(d => <th key={d.day} scope="col" className={`abs-w${d.holiday ? ' is-holiday' : d.weekend ? ' is-weekend' : ''}`} aria-hidden="true">{d.weekday}</th>)}</tr>
       </thead>
       <tbody>
-        {month.rows.length === 0 && <tr><td className="abs-empty" colSpan={month.days.length + 6 + extra}>Nessuna risorsa attiva in questo mese.</td></tr>}
+        {month.rows.length === 0 && <tr><td className="abs-empty" colSpan={month.days.length + 5 + extra}>Nessuna risorsa attiva in questo mese.</td></tr>}
         {mine && <React.Fragment key="mine">
-          <tr className="abs-group abs-group-mine"><th colSpan={month.days.length + 6 + extra} scope="colgroup">La mia riga</th></tr>
+          <tr className="abs-group abs-group-mine"><th colSpan={month.days.length + 5 + extra} scope="colgroup">La mia riga</th></tr>
           {renderRow(mine, true)}
         </React.Fragment>}
         {groups.map(group => <React.Fragment key={group.label}>
-          <tr className="abs-group"><th colSpan={month.days.length + 6 + extra} scope="colgroup">{group.label}</th></tr>
+          <tr className="abs-group"><th colSpan={month.days.length + 5 + extra} scope="colgroup">{group.label}</th></tr>
           {group.rows.map(row => renderRow(row, false))}
         </React.Fragment>)}
       </tbody>

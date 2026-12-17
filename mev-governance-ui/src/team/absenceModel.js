@@ -64,11 +64,13 @@ export const MY_LINK_NOTE = {
 export const todayIn = (month, now = new Date()) => (month.year === now.getFullYear() && month.month === now.getMonth() + 1 ? now.getDate() : null);
 
 // Il riepilogo di un periodo, sommato dai mesi gia' calcolati dal server (non si ricalcola nulla qui).
-export function summarize(months) {
+export function summarize(months, { withWorked = true } = {}) {
   const people = new Map();
   (months || []).forEach(month => (month.rows || []).forEach(row => {
-    const current = people.get(row.memberId) || { memberId: row.memberId, name: row.name, ambito: row.ambito, perMonth: {}, ferie: 0, recuperi: 0, patrono: 0, assenze: 0 };
-    current.perMonth[`${month.year}-${month.month}`] = row.totals.assenze;
+    const current = people.get(row.memberId) || { memberId: row.memberId, name: row.name, ambito: row.ambito, perMonth: {}, workedPerMonth: {}, ferie: 0, recuperi: 0, patrono: 0, assenze: 0, worked: 0 };
+    const key = `${month.year}-${month.month}`; const worked = withWorked ? Number(row.totals.worked) || 0 : 0;
+    current.perMonth[key] = row.totals.assenze;
+    current.workedPerMonth[key] = worked; current.worked += worked;          // i giorni lavorati (dall'import «Costo Team»), accanto alle assenze
     current.ferie += row.totals.ferie; current.recuperi += row.totals.recuperi; current.patrono += row.totals.patrono; current.assenze += row.totals.assenze;
     people.set(row.memberId, current);
   }));
