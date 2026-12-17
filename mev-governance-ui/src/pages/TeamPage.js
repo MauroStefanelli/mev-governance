@@ -312,11 +312,11 @@ export default function TeamPage({ onUnauthorized, ambienteId, role, roles }) {
   });
   const setGiorniAnno = (v) => { setGiorniAnnoState(v); localStorage.setItem("team_giorniAnno", v); };
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (quiet = false) => {
+    if (!quiet) setLoading(true);       // «quiet»: aggiorna le risorse senza far sparire la pagina (il calendario resta com'e')
     try { setRows(await getTeam()); }
     catch (e) { if (e.message === "401") onUnauthorized?.(); }
-    finally { setLoading(false); }
+    finally { if (!quiet) setLoading(false); }
   }, [ambienteId]); // eslint-disable-line
   // Le giornate per mese: solo Admin e SuperAdmin le ricevono. Un errore qui non blocca la pagina.
   const loadEfforts = useCallback(async () => {
@@ -387,7 +387,7 @@ export default function TeamPage({ onUnauthorized, ambienteId, role, roles }) {
     if (result.error) { alert(result.error); return; }
     const saved = await importTeamCost(result.rows);
     const notes = [...(result.warnings || []), ...(saved.warnings || [])];
-    setImportResult(`Costo Team: ${saved.created} nuove risorse, ${saved.updated} aggiornate, ${saved.effortsAdded + saved.effortsUpdated} mesi di giornate salvati (${result.months[0].slice(0, 7)} → ${result.months.at(-1).slice(0, 7)}), ${result.blocks.length} ambiti${notes.length ? ` · ${notes.length} avvisi` : ""}`);
+    setImportResult(`Costo Team: ${saved.created} nuove risorse, ${saved.updated} aggiornate, ${saved.effortsAdded + saved.effortsUpdated} mesi di giornate salvati (${result.months[0].slice(0, 7)} → ${result.months.at(-1).slice(0, 7)}), ${result.blocks.length} ambiti${saved.entryDatesSet > 0 ? ` · ${saved.entryDatesSet} Data Ingresso ${saved.entryDatesSet === 1 ? "ricavata" : "ricavate"} dal primo giorno di lavoro` : ""}${notes.length ? ` · ${notes.length} avvisi` : ""}`);
     if (notes.length) { setImportNotes(notes); }
     await load(); await loadEfforts();
   };
@@ -439,7 +439,7 @@ export default function TeamPage({ onUnauthorized, ambienteId, role, roles }) {
         <button type="button" role="tab" id="team-tab-ferie" aria-selected={tab === "ferie"} aria-controls="team-panel-ferie" className="abs-tab" onClick={() => setTab("ferie")}>Gestione Presenze</button>
       </div>}
       {activeTab === "ferie" && <div role="tabpanel" id="team-panel-ferie" aria-labelledby={isTeamAdmin ? "team-tab-ferie" : undefined} aria-label={isTeamAdmin ? undefined : "Gestione Presenze"}>
-        <AbsencesPanel ambienteId={ambienteId} members={rows.filter(isAttiva)} onUnauthorized={onUnauthorized} />
+        <AbsencesPanel ambienteId={ambienteId} members={rows.filter(isAttiva)} onUnauthorized={onUnauthorized} onMembersChanged={() => load(true)} />
       </div>}
       {isTeamAdmin && <div role="tabpanel" id="team-panel-anagrafica" aria-labelledby="team-tab-anagrafica" hidden={activeTab !== "anagrafica"}>
 

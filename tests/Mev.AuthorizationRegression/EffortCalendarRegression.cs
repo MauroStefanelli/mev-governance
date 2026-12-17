@@ -197,7 +197,7 @@ public static class EffortCalendarRegression
         check(fdone.GetProperty("applied").GetBoolean() && db.TeamAbsences.AsNoTracking().Count(a => a.AmbienteId == fillEnv.Id) == fillBefore + 17 + 11 + 10 + 21, "applicata: scritte tutte le righe dell'anteprima");
         var faCal = Cal(fa.Id, 2026, 3);
         check(faCal.Single(a => a.Day == D(2026, 3, 2)).Kind == "X" && faCal.Single(a => a.Day == D(2026, 3, 3)).Kind == "RF" && faCal.Single(a => a.Day == D(2026, 3, 4)).Source == "import" && faCal.Single(a => a.Day == D(2026, 3, 5)).Kind == "LM", "i giorni che avevano gia' un tipo non cambiano (nemmeno quelli dell'import)");
-        check(faCal.Single(a => a.Day == D(2026, 3, 9)).Kind == "L" && faCal.Single(a => a.Day == D(2026, 3, 9)).Source == null, "i giorni vuoti sono L, inseriti da una persona (senza marchio «import»)");
+        check(faCal.Single(a => a.Day == D(2026, 3, 9)).Kind == "L" && faCal.Single(a => a.Day == D(2026, 3, 9)).Source == "fill", "i giorni vuoti sono L con il marchio «fill» (non «import»: un import non le cancella; non fissano la Data Ingresso)");
         check(!faCal.Any(a => a.Day == D(2026, 3, 14) || a.Day == D(2026, 3, 15) || a.Day == D(2026, 3, 20)) && faCal.Single(a => a.Day == D(2026, 3, 7)).Kind == "X", "sabati, domeniche e la festa locale restano vuoti");
         check(!Cal(fb.Id, 2026, 3).Any(a => a.Day < D(2026, 3, 16)) && !Cal(fc.Id, 2026, 3).Any(a => a.Day > D(2026, 3, 13)), "nessun giorno prima dell'ingresso o dopo l'uscita");
         var fillCost = CostRow(Costs("Admin", fillEnv.Id), fa.Id, "2026-03")!.Value; check(fillCost.GetProperty("days").GetDecimal() == 18.5m && fillCost.GetProperty("cost").GetDecimal() == 1850m, "il costo segue le L: 17 nuove + la L e la LM che c'erano gia' = 18,5 giornate x 100");
@@ -211,6 +211,48 @@ public static class EffortCalendarRegression
         check(typeof(TeamAbsencesController).GetMethod("FillWork")!.GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute), true).Length > 0, "e' riservato ad Admin e SuperAdmin (policy sul metodo)");
         check(J(Abs("Admin", env.Id).FillWork(new TeamAbsencesController.FillRequest("2026-03-01", "2026-03-31", false))).GetProperty("people").EnumerateArray().All(x => x.GetProperty("memberId").GetInt32() != fa.Id), "un altro contratto non vede ne' riempie le risorse di questo");
 
+        // ---- Data Ingresso mancante: il primo giorno di lavoro del calendario ----
+        var entEnv = new Ambiente { CodiceContratto = "EFC-INGRESSO", IsActive = true }; db.Ambienti.Add(entEnv); db.SaveChanges();
+        TeamMember Res(string name, DateOnly? entry = null, DateOnly? exit = null, decimal? cor = 100m) { var m = new TeamMember { AmbienteId = entEnv.Id, Risorsa = name, Email = name.Replace(" ", "") + "@x.it", Cor = cor, DataIngresso = entry, DataUscita = exit }; db.TeamMembers.Add(m); db.SaveChanges(); return m; }
+        DateOnly? EntryOf(TeamMember m) => db.TeamMembers.AsNoTracking().Single(t => t.Id == m.Id).DataIngresso;
+        var eAdmin = Abs("Admin", entEnv.Id); var eTeam = Team("Admin", entEnv.Id);
+        var e1 = Res("Ing Senza"); var e2 = Res("Ing Con", D(2026, 1, 12)); var e3 = Res("Ing Mezza"); var e4 = Res("Ing Fill"); var e5 = Res("Ing Uscita", null, D(2026, 3, 6)); var e6 = Res("Ing Ferie");
+        eAdmin.SetDay(new TeamAbsencesController.SetRequest(e1.Id, "2026-03-11", "L")); check(EntryOf(e1) == D(2026, 3, 11), "una L scritta a mano fissa la Data Ingresso di chi non ce l'ha");
+        eAdmin.SetDay(new TeamAbsencesController.SetRequest(e1.Id, "2026-03-04", "L")); check(EntryOf(e1) == D(2026, 3, 11), "una volta scritta, la data non si sposta piu' (nemmeno con una L precedente): e' scritta solo dove e' vuota");
+        eAdmin.SetDay(new TeamAbsencesController.SetRequest(e2.Id, "2026-03-04", "L")); check(EntryOf(e2) == D(2026, 1, 12), "una Data Ingresso gia' presente non si tocca mai");
+        eAdmin.SetDay(new TeamAbsencesController.SetRequest(e3.Id, "2026-03-05", "LM")); check(EntryOf(e3) == D(2026, 3, 5), "anche una mezza giornata (LM) e' un giorno di lavoro");
+        eAdmin.SetDay(new TeamAbsencesController.SetRequest(e6.Id, "2026-03-03", "X")); eAdmin.SetDay(new TeamAbsencesController.SetRequest(e6.Id, "2026-03-04", "RF")); eAdmin.SetDay(new TeamAbsencesController.SetRequest(e6.Id, "2026-03-05", "SP")); check(EntryOf(e6) == null, "ferie, permessi, recuperi e patrono non sono lavoro: la data resta vuota");
+        eAdmin.SetRange(new TeamAbsencesController.RangeRequest(e6.Id, "2026-03-16", "2026-03-18", "L", true)); check(EntryOf(e6) == D(2026, 3, 16), "anche un periodo di L (Inserisci un periodo) fissa il primo giorno");
+        var ePrima = J(eAdmin.SetDay(new TeamAbsencesController.SetRequest(e5.Id, "2026-03-09", "L"))); check(EntryOf(e5) == null && ePrima.GetProperty("entryDatesSet").GetInt32() == 0, "se la Data Uscita e' prima del primo giorno di lavoro non si scrive niente (date incoerenti)");
+        eAdmin.SetDay(new TeamAbsencesController.SetRequest(e5.Id, "2026-03-04", "L")); check(EntryOf(e5) == D(2026, 3, 4), "con una L dentro l'organico la data viene scritta, e il risultato dice quante ne ha scritte");
+        var eFill = J(eAdmin.FillWork(new TeamAbsencesController.FillRequest("2026-03-02", "2026-03-31", true)));
+        check(EntryOf(e4) == null && db.TeamAbsences.AsNoTracking().Where(a => a.TeamMemberId == e4.Id).All(a => a.Source == "fill"), "«Riempi con L» scrive le L con il marchio «fill» e NON fissa la Data Ingresso (partirebbe dal primo giorno del periodo)");
+        check(db.TeamAbsences.AsNoTracking().Where(a => a.TeamMemberId == e1.Id && a.Source == "fill").All(a => a.Kind == "L"), "le L del riempimento hanno il marchio");
+        eAdmin.SetDay(new TeamAbsencesController.SetRequest(e4.Id, "2026-03-17", "LM")); check(EntryOf(e4) == D(2026, 3, 17), "se una persona scrive a mano un giorno di lavoro, quello conta (anche con le L del riempimento attorno)");
+        eAdmin.SetDay(new TeamAbsencesController.SetRequest(e4.Id, "2026-03-03", "L")); check(EntryOf(e4) == D(2026, 3, 17), "e la data resta quella gia' scritta");
+        var e7 = Res("Ing Ritocco"); eAdmin.FillWork(new TeamAbsencesController.FillRequest("2026-03-02", "2026-03-31", true)); var touched = db.TeamAbsences.Single(a => a.TeamMemberId == e7.Id && a.Day == D(2026, 3, 6));
+        check(EntryOf(e7) == null, "dopo il riempimento Ing Ritocco non ha data"); eAdmin.SetDay(new TeamAbsencesController.SetRequest(e7.Id, "2026-03-06", "L")); check(EntryOf(e7) == D(2026, 3, 6) && db.TeamAbsences.AsNoTracking().Single(a => a.Id == touched.Id).Source == null, "riscrivere a mano una L del riempimento le toglie il marchio e da li' conta");
+        var e8 = Res("Ing Import"); eTeam.ImportCost(new TeamController.CostImportRequest(new List<CostRow> { Row("Ing Import", "IngImport@x.it", 100m, ("2026-03-01", 5m)) }));
+        var firstImport = db.TeamAbsences.AsNoTracking().Where(a => a.TeamMemberId == e8.Id && a.Source == "import").Min(a => a.Day);
+        check(EntryOf(e8) == firstImport && firstImport >= D(2026, 3, 2), "l'import «Costo Team» (L con marchio «import») fissa la Data Ingresso sul primo giorno inserito");
+        var imported = J(eTeam.ImportCost(new TeamController.CostImportRequest(new List<CostRow> { Row("Ing Import", "IngImport@x.it", 100m, ("2026-03-01", 5m)) }))); check(imported.GetProperty("entryDatesSet").GetInt32() == 0 && EntryOf(e8) == firstImport, "rifare l'import non cambia niente e dice 0 date scritte");
+        var e9 = Res("Ing Convertita"); db.TeamAbsences.AddRange(new TeamAbsence { AmbienteId = entEnv.Id, TeamMemberId = e9.Id, Day = D(2026, 3, 10), Kind = "X", Source = "import" }, new TeamAbsence { AmbienteId = entEnv.Id, TeamMemberId = e9.Id, Day = D(2026, 3, 12), Kind = "X", Source = "import" }); db.SaveChanges();
+        var eOnlyX = Res("Ing Solo X"); eAdmin.SetDay(new TeamAbsencesController.SetRequest(eOnlyX.Id, "2026-03-03", "X")); eAdmin.SetDay(new TeamAbsencesController.SetRequest(eOnlyX.Id, "2026-03-04", "M")); eAdmin.SetDay(new TeamAbsencesController.SetRequest(eOnlyX.Id, "2026-03-05", "RP"));
+        check(EntryOf(eOnlyX) == null && !EntryDates.Compute(db, entEnv.Id).ContainsKey(eOnlyX.Id), "chi ha solo X, M, P e recuperi non ha nessuna data: sono assenze, non lavoro");
+        check(EntryOf(e9) == null, "le X dell'import non sono lavoro: finche' non si convertono non c'e' nessuna data");
+        var preview9 = J(eAdmin.ConvertImported(new TeamAbsencesController.ConvertRequest(false))); check(EntryOf(e9) == null && !preview9.GetProperty("applied").GetBoolean(), "l'anteprima della conversione non scrive la data");
+        var conv9 = J(eAdmin.ConvertImported(new TeamAbsencesController.ConvertRequest(true))); check(EntryOf(e9) == D(2026, 3, 10) && conv9.GetProperty("entryDatesSet").GetInt32() >= 1, "dopo «X -> L» la data e' il primo giorno convertito");
+        var e10 = Res("Ing Altro Contratto"); var other10 = new Ambiente { CodiceContratto = "EFC-ING2", IsActive = true }; db.Ambienti.Add(other10); db.SaveChanges();
+        var foreign10 = new TeamMember { AmbienteId = other10.Id, Risorsa = "Ing Estraneo", Email = "ie@x.it", Cor = 100m }; db.TeamMembers.Add(foreign10); db.SaveChanges();
+        Abs("Admin", other10.Id).SetDay(new TeamAbsencesController.SetRequest(foreign10.Id, "2026-03-03", "L")); check(EntryOf(foreign10) == D(2026, 3, 3) && EntryOf(e10) == null, "ogni contratto scrive solo le date delle sue risorse");
+        var fresh = new TeamMember { AmbienteId = entEnv.Id, Risorsa = "Ing Nessuna L" }; db.TeamMembers.Add(fresh); db.SaveChanges(); EntryDates.Sync(db, entEnv.Id); check(EntryOf(fresh) == null, "chi non ha nessun giorno di lavoro resta senza data (non si inventa)");
+        // le due difese si provano ciascuna da sola: Compute non propone nulla per chi ha gia' la data, e Apply non sovrascrive ne' esce dal contratto
+        check(!EntryDates.Compute(db, entEnv.Id).ContainsKey(e2.Id), "Compute non propone una data per chi ce l'ha gia' (anche se ha giorni di lavoro piu' tardi)");
+        var forced = new Dictionary<int, DateOnly> { [e2.Id] = D(2026, 3, 4), [foreign10.Id] = D(2030, 1, 1), [fresh.Id] = D(2026, 3, 9) };
+        var writtenForced = EntryDates.Apply(db, entEnv.Id, forced); db.SaveChanges();
+        check(EntryOf(e2) == D(2026, 1, 12) && EntryOf(foreign10) == D(2026, 3, 3) && EntryOf(fresh) == D(2026, 3, 9) && writtenForced == 1, "Apply, anche se glielo si chiede, non sovrascrive una data presente e non tocca risorse di un altro contratto: scrive solo dove e' vuoto, in questo contratto");
+        db.TeamMembers.Single(t => t.Id == fresh.Id).DataIngresso = null; db.SaveChanges();
+        check(EntryDates.Compute(db, entEnv.Id).Count == 0 || EntryDates.Compute(db, entEnv.Id).All(x => x.Value >= D(2026, 3, 1)), "Compute non scrive e non propone date inventate");
         // ---- i costi: solo per Admin e SuperAdmin ----
         check(JsonDocument.Parse(JsonSerializer.Serialize(((OkObjectResult)Abs("SuperAdmin", handEnv.Id).Get("2026-03-01", "2026-03-31")).Value, new JsonSerializerOptions(JsonSerializerDefaults.Web))).RootElement.GetProperty("costs").ValueKind == JsonValueKind.Object, "anche il SuperAdmin riceve i costi");
         foreach (var role in new[] { "Editor", "Developer", "Bid Manager", "Client" })

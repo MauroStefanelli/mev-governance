@@ -177,7 +177,8 @@ public class TeamAbsencesController : BaseController
         if (!string.IsNullOrWhiteSpace(request.Kind) && !IsWorkable(environment, day)) return BadRequest(new { message = "Il giorno è un sabato, una domenica o un festivo: non si inseriscono assenze." });
         Apply(environment, request.MemberId, day, request.Kind);
         _db.SaveChanges();
-        return Ok(new { saved = true });
+        var entryDatesSet = EntryDates.Sync(_db, environment);      // un giorno di lavoro scritto a mano puo' fissare la Data Ingresso di chi non ce l'ha
+        return Ok(new { saved = true, entryDatesSet });
     }
 
     // ── PUT api/team/absences/range: stesso tipo su piu' giorni lavorativi (ferie dal … al …) ──
@@ -202,7 +203,8 @@ public class TeamAbsencesController : BaseController
             Apply(environment, request.MemberId, day, request.Kind); set++;
         }
         _db.SaveChanges();
-        return Ok(new { set, removed, skippedNonWorking = skipped, keptExisting = kept });
+        var entryDatesSet = EntryDates.Sync(_db, environment);
+        return Ok(new { set, removed, skippedNonWorking = skipped, keptExisting = kept, entryDatesSet });
     }
 
     // ── Dalle X dell'import ai giorni di LAVORO (L, LM, LP) ──────────────────────────────────────────────────────────────────────────
@@ -223,8 +225,8 @@ public class TeamAbsencesController : BaseController
         if (request?.Apply != true) return Ok(new { applied = false, rows = targets.Count, days = targets.Sum(a => AbsenceCalendar.Find(a.Kind)!.Weight), people, keptAsHoliday = manual });
         using var tx = _db.Database.BeginTransaction();
         foreach (var a in targets) { a.Kind = ToWork[a.Kind.Trim()]; a.UpdatedBy = Who; a.UpdatedAt = DateTime.UtcNow; }      // il marchio «import» resta: sono ancora giorni che l'import puo' rigenerare
-        _db.SaveChanges(); tx.Commit();
-        return Ok(new { applied = true, rows = targets.Count, days = targets.Sum(a => AbsenceCalendar.Find(a.Kind)!.Weight), people, keptAsHoliday = manual });
+        _db.SaveChanges(); var entryDatesSet = EntryDates.Sync(_db, environment); tx.Commit();
+        return Ok(new { applied = true, rows = targets.Count, days = targets.Sum(a => AbsenceCalendar.Find(a.Kind)!.Weight), people, keptAsHoliday = manual, entryDatesSet });
     }
 
     // ── Riempire con L tutti i giorni VUOTI del periodo ───────────────────────────────────────────────────────────────────────────────
@@ -252,7 +254,7 @@ public class TeamAbsencesController : BaseController
             {
                 if (!AbsenceCalendar.IsWorkingDay(day, holidays) || taken.Contains((member.Id, day))) continue;
                 if ((member.DataIngresso != null && day < member.DataIngresso) || (member.DataUscita != null && day > member.DataUscita)) { outsideOrganico++; continue; }
-                days++; toAdd.Add(new TeamAbsence { AmbienteId = environment, TeamMemberId = member.Id, Day = day, Kind = "L", UpdatedBy = Who, UpdatedAt = DateTime.UtcNow });
+                days++; toAdd.Add(new TeamAbsence { AmbienteId = environment, TeamMemberId = member.Id, Day = day, Kind = "L", Source = AbsenceCalendar.FillSource, UpdatedBy = Who, UpdatedAt = DateTime.UtcNow });
             }
             if (days == 0) continue;
             var cost = WorkedDays.Cost(days, member.Cor); if (cost != null) totalCost += cost.Value; else withoutCor.Add(member.Risorsa);

@@ -80,3 +80,13 @@ describe('se il ruolo cambia mentre la pagina è aperta (cambio di contratto)', 
     rerender(<TeamPage ambienteId={2} onUnauthorized={() => {}} role="Editor" roles={['Editor']} />); expect(await screen.findByRole('heading', { name: /Gestione Presenze/ })).toBeInTheDocument(); expect(screen.queryByText('Modifica membro')).toBeNull();
   });
 });
+
+describe('la Data Ingresso scritta dal calendario arriva nella tabella Risorse', () => {
+  const openCalendar = async () => { render(<TeamPage ambienteId={1} onUnauthorized={() => {}} role="Admin" roles={['Admin']} />); await screen.findByRole('tablist', { name: 'Sezioni del Team' }); fireEvent.click(screen.getByRole('tab', { name: 'Gestione Presenze' })); await waitFor(() => expect(service.getAbsences).toHaveBeenCalled()); };
+  test('se il server dice di aver scritto una data, la pagina ricarica le risorse SENZA far sparire il calendario', async () => {
+    service.getAbsences.mockResolvedValue({ from: '2026-03-01', to: '2026-03-31', contract: 'C', kinds: [{ code: 'L', label: 'Lavoro', weight: 1, group: 'lavoro', color: '5B9BD5' }], months: [{ key: '2026-03', year: 2026, month: 3, label: 'Marzo 2026', workingDays: 22, days: [{ day: 2, weekday: 1, weekend: false, holiday: null }], rows: [{ memberId: 1, name: 'Anna Rossi', ambito: 'Collaudo', cells: {}, totals: { ferie: 0, recuperi: 0, patrono: 0, assenze: 0, workingDays: 22, available: 22, worked: 0 } }] }], customHolidays: [], canEdit: true });
+    service.setAbsenceDay.mockResolvedValue({ saved: true, entryDatesSet: 1 }); await openCalendar(); const before = service.getTeam.mock.calls.length;
+    const cell = await screen.findByRole('button', { name: /Anna Rossi, .*2/ }); fireEvent.click(within(screen.getByLabelText('Legenda e pennello')).getByRole('button', { name: 'L Lavoro' })); fireEvent.click(cell);
+    await waitFor(() => expect(service.getTeam.mock.calls.length).toBeGreaterThan(before)); expect(screen.getByRole('tab', { name: 'Gestione Presenze' })).toHaveAttribute('aria-selected', 'true'); expect(screen.getByLabelText('Legenda e pennello')).toBeInTheDocument(); expect(screen.queryByText(/Caricamento/)).toBeNull();
+  });
+});

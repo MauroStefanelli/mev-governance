@@ -66,6 +66,8 @@ public static class AbsenceCalendar
     // «Lavorati»: le giornate segnate dall'import del foglio «Costo Team» (X e M con Source = «import»). Sono giorni LAVORATI, non assenze: non entrano in ferie, recuperi, patrono, totale ne' disponibili.
     public record Totals(decimal Ferie, decimal Recuperi, decimal Patrono, decimal Assenze, int WorkingDays, decimal Available, decimal Worked = 0);
     public const string ImportSource = "import";
+    /// <summary>Marchio delle L scritte da «Riempi con L»: non fissano la Data Ingresso (il riempimento parte dal primo giorno del periodo scelto). Se una persona le tocca a mano il marchio sparisce.</summary>
+    public const string FillSource = "fill";
     public static bool IsWorkedDay(TeamAbsence a) => IsWork(a.Kind);                  // un giorno e' «lavorato» se il suo TIPO e' di lavoro (L, LM, LP): non dipende da chi l'ha messo
     public static Totals TotalsFor(IEnumerable<TeamAbsence> absences, DateOnly from, DateOnly to, IReadOnlyDictionary<DateOnly, string> holidays)
     {

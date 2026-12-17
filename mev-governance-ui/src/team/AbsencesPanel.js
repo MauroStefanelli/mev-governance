@@ -118,7 +118,7 @@ const plain = n => new Intl.NumberFormat('it-IT', { maximumFractionDigits: 2 }).
 function ConvertDialog({ onClose, onDone, onUnauthorized }) {
   const [info, setInfo] = useState(null); const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [done, setDone] = useState(null);
   useEffect(() => { let live = true; convertImportedDays(false).then(r => { if (live) setInfo(r); }).catch(e => { if (!live) return; if (e.message === '401') onUnauthorized?.(); else setError(e.message || 'Non riesco a controllare i giorni.'); }); return () => { live = false; }; }, []); // eslint-disable-line
-  const apply = async () => { setBusy(true); setError(''); try { const r = await convertImportedDays(true); setDone(r); await onDone?.(); } catch (e) { if (e.message === '401') onUnauthorized?.(); else setError(e.message || 'Conversione non riuscita.'); } finally { setBusy(false); } };
+  const apply = async () => { setBusy(true); setError(''); try { const r = await convertImportedDays(true); setDone(r); await onDone?.(r); } catch (e) { if (e.message === '401') onUnauthorized?.(); else setError(e.message || 'Conversione non riuscita.'); } finally { setBusy(false); } };
   const num = n => new Intl.NumberFormat('it-IT', { maximumFractionDigits: 2 }).format(Number(n) || 0);
   return <div className="abs-modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget && !busy) onClose(); }}>
     <div className="abs-modal" role="dialog" aria-modal="true" aria-labelledby="abs-conv-title">
@@ -145,7 +145,7 @@ const it = iso => iso.split('-').reverse().join('/');
 function FillDialog({ from, to, label, onClose, onDone, onUnauthorized }) {
   const [info, setInfo] = useState(null); const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [done, setDone] = useState(null);
   useEffect(() => { let live = true; fillWorkDays(from, to, false).then(r => { if (live) setInfo(r); }).catch(e => { if (!live) return; if (e.message === '401') onUnauthorized?.(); else setError(e.message || 'Non riesco a controllare i giorni.'); }); return () => { live = false; }; }, []); // eslint-disable-line
-  const apply = async () => { setBusy(true); setError(''); try { const r = await fillWorkDays(from, to, true); setDone(r); await onDone?.(); } catch (e) { if (e.message === '401') onUnauthorized?.(); else setError(e.message || 'Inserimento non riuscito.'); } finally { setBusy(false); } };
+  const apply = async () => { setBusy(true); setError(''); try { const r = await fillWorkDays(from, to, true); setDone(r); await onDone?.(r); } catch (e) { if (e.message === '401') onUnauthorized?.(); else setError(e.message || 'Inserimento non riuscito.'); } finally { setBusy(false); } };
   const num = n => new Intl.NumberFormat('it-IT', { maximumFractionDigits: 2 }).format(Number(n) || 0);
   const result = done || info;
   return <div className="abs-modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget && !busy) onClose(); }}>
@@ -230,7 +230,7 @@ function MonthGrid({ month, data, onCell, pending }) {
   </section>;
 }
 
-export default function AbsencesPanel({ ambienteId, members, onUnauthorized }) {
+export default function AbsencesPanel({ ambienteId, members, onUnauthorized, onMembersChanged }) {
   const preset = () => PRESETS[0].build(new Date());
   const [period, setPeriod] = useState(preset); const [periodNote, setPeriodNote] = useState('');
   const [data, setData] = useState(null); const [loading, setLoading] = useState(true); const [error, setError] = useState(''); const [message, setMessage] = useState('');
@@ -252,10 +252,12 @@ export default function AbsencesPanel({ ambienteId, members, onUnauthorized }) {
   const presetActive = id => { const built = PRESETS.find(p => p.id === id).build(new Date()); return built.from.year === period.from.year && built.from.month === period.from.month && built.to.year === period.to.year && built.to.month === period.to.month; };
 
   const guard = async action => { setError(''); setMessage(''); try { return await action(); } catch (e) { if (e.message === '401') onUnauthorized?.(); else setError(e.message); return null; } };
+  // Il server ha scritto la Data Ingresso di qualcuno (primo giorno di lavoro): la tabella Risorse si aggiorna da sola.
+  const entryDatesChanged = result => { if (result && result.entryDatesSet > 0) onMembersChanged?.(); };
   const onCell = async (row, month, day, current) => {
     const iso = isoDay(month.year, month.month, day); const target = brush === ERASER || current === brush ? null : brush;
     setPending(`${row.memberId}|${month.year}-${month.month}-${day}`);
-    await guard(async () => { await setAbsenceDay(row.memberId, iso, target); await load(true); });
+    await guard(async () => { const saved = await setAbsenceDay(row.memberId, iso, target); await load(true); entryDatesChanged(saved); });
     setPending('');
   };
   const applyRange = async ({ memberId, from, to, kind, overwrite }) => {
@@ -263,7 +265,7 @@ export default function AbsencesPanel({ ambienteId, members, onUnauthorized }) {
     const result = await guard(() => setAbsenceRange(memberId, from, to, kind, overwrite));
     setBusy('');
     if (!result) return '';
-    await load(true);
+    await load(true); entryDatesChanged(result);
     const parts = kind ? [`${result.set} ${result.set === 1 ? 'giorno inserito' : 'giorni inseriti'}`] : [`${result.removed} ${result.removed === 1 ? 'giorno tolto' : 'giorni tolti'}`];
     if (result.keptExisting) parts.push(`${result.keptExisting} già presenti lasciati come erano`);
     if (result.skippedNonWorking) parts.push(`${result.skippedNonWorking} saltati (fine settimana o festività)`);
@@ -334,7 +336,7 @@ export default function AbsencesPanel({ ambienteId, members, onUnauthorized }) {
     {dialog === 'range' && data && <RangeDialog data={data} members={peopleForRange} busy={busy === 'range'} onClose={() => setDialog(null)} onApply={applyRange} />}
     {dialog === 'holidays' && data && <HolidaysDialog data={data} onClose={() => setDialog(null)} onAdd={async (day, name) => { await addTeamHoliday(day, name); await load(true); }} onDelete={async id => { await guard(async () => { await deleteTeamHoliday(id); await load(true); }); }} />}
     {dialog === 'fill' && data && <FillDialog from={dates.from} to={dates.to} label={`${it(dates.from)} → ${it(dates.to)}`} onClose={() => setDialog(null)} onDone={async () => { await load(true); }} onUnauthorized={onUnauthorized} />}
-    {dialog === 'convert' && data && <ConvertDialog onClose={() => setDialog(null)} onDone={async () => { await load(true); }} onUnauthorized={onUnauthorized} />}
+    {dialog === 'convert' && data && <ConvertDialog onClose={() => setDialog(null)} onDone={async result => { await load(true); entryDatesChanged(result); }} onUnauthorized={onUnauthorized} />}
     {dialog === 'import' && data && <AbsenceImportDialog members={members || []} onClose={() => setDialog(null)} onDone={async () => { await load(true); }} onUnauthorized={onUnauthorized} />}
   </div>;
 }

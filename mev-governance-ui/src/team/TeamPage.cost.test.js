@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { cleanup, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import * as XLSX from 'xlsx';
 import TeamPage from '../pages/TeamPage';
@@ -22,6 +22,18 @@ const ready = () => screen.findByRole('table', { name: 'Risorse del team' });
 const upload = async file => { show(); await ready(); fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [file] } }); };
 
 describe('Importa Excel: un solo tasto che riconosce il file', () => {
+  test('se il server ha ricavato delle Data Ingresso lo dice nel messaggio; senza date ricavate non ne parla', async () => {
+    service.importTeamCost.mockResolvedValue({ created: 1, updated: 1, effortsAdded: 2, effortsUpdated: 0, effortsRemoved: 0, warnings: [], entryDatesSet: 3 });
+    await upload(toFile(buildCostWorkbook({ blocks }))); expect(await screen.findByText(/3 Data Ingresso ricavate dal primo giorno di lavoro/)).toBeInTheDocument(); cleanup();
+    service.importTeamCost.mockResolvedValue({ created: 1, updated: 1, effortsAdded: 2, effortsUpdated: 0, effortsRemoved: 0, warnings: [], entryDatesSet: 1 });
+    await upload(toFile(buildCostWorkbook({ blocks }))); expect(await screen.findByText(/1 Data Ingresso ricavata dal primo giorno di lavoro/)).toBeInTheDocument(); cleanup();
+    service.importTeamCost.mockResolvedValue({ created: 1, updated: 1, effortsAdded: 2, effortsUpdated: 0, effortsRemoved: 0, warnings: [], entryDatesSet: 0 });
+    await upload(toFile(buildCostWorkbook({ blocks }))); expect(await screen.findByText(/Costo Team: 1 nuove risorse/)).toBeInTheDocument(); expect(screen.queryByText(/Data Ingresso ricavat/)).toBeNull();
+  });
+  test('dopo l\'import le risorse si ricaricano: la Data Ingresso ricavata compare nella tabella', async () => {
+    service.importTeamCost.mockResolvedValue({ created: 0, updated: 2, effortsAdded: 2, effortsUpdated: 0, effortsRemoved: 0, warnings: [], entryDatesSet: 1 });
+    await upload(toFile(buildCostWorkbook({ blocks }))); await waitFor(() => expect(service.importTeamCost).toHaveBeenCalled()); await waitFor(() => expect(service.getTeam.mock.calls.length).toBeGreaterThan(1));
+  });
   test('con il foglio «Costo Team» importa il costo del team: righe, ambiti e giornate arrivano al server', async () => {
     await upload(toFile(buildCostWorkbook({ blocks }))); await waitFor(() => expect(service.importTeamCost).toHaveBeenCalledTimes(1)); const rows = service.importTeamCost.mock.calls[0][0];
     expect(rows.map(r => [r.risorsa, r.ambito, r.grade, r.cor])).toEqual([['Rossi Anna', 'Governance', 'DAP1', 600], ['Nuova Persona', 'Governance', 'AAP4', 336]]); expect(rows[0].giorni).toEqual({ '2026-03-01': 7 }); expect(rows[1].giorni).toEqual({ '2026-03-01': 5 }); expect(service.importTeam).not.toHaveBeenCalled();

@@ -170,8 +170,8 @@ public class TeamController : BaseController
             if (current != null) current.AppliedDays = days;          // le giornate DEL FILE gia' applicate (anche se il calendario ne mostra un po' meno: mezzi giorni, giorni liberi): cosi' si confrontano sempre le stesse cose
             if (placed.Missing > 0) plan.Warnings.Add($"{member.Risorsa} {month:yyyy-MM}: nel file ci sono {days:0.##} giornate ma i giorni lavorativi liberi sono solo {placed.FreeDays}: inserite {placed.Placed:0.##} nel calendario, {placed.Missing:0.##} no (gli altri giorni hanno già ferie o permessi, o non ce ne sono abbastanza).");
         }
-        _db.SaveChanges(); tx.Commit();
-        return Ok(new { created = plan.Created, updated = plan.Updated, effortsAdded = plan.EffortsAdded, effortsUpdated = plan.EffortsUpdated, effortsRemoved = plan.EffortsRemoved, calendarDaysAdded = calendar.Added, calendarDaysRemoved = calendar.Removed, calendarMonths = calendar.Months, warnings = plan.Warnings });
+        _db.SaveChanges(); var entryDatesSet = EntryDates.Sync(_db, ambienteId); tx.Commit();       // chi non ha Data Ingresso la riceve dal primo giorno di lavoro del calendario
+        return Ok(new { entryDatesSet, created = plan.Created, updated = plan.Updated, effortsAdded = plan.EffortsAdded, effortsUpdated = plan.EffortsUpdated, effortsRemoved = plan.EffortsRemoved, calendarDaysAdded = calendar.Added, calendarDaysRemoved = calendar.Removed, calendarMonths = calendar.Months, warnings = plan.Warnings });
     }
 
     // ── GET /api/team/efforts ─────────────────────────────────────────────────

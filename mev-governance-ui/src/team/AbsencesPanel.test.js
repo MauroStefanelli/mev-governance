@@ -19,7 +19,7 @@ const monthFor = (year, month) => {
   return { year, month, label: `${['Gennaio', 'Febbraio', 'Marzo', 'Aprile', 'Maggio', 'Giugno', 'Luglio', 'Agosto', 'Settembre', 'Ottobre', 'Novembre', 'Dicembre'][month - 1]} ${year}`, workingDays: 20, days, rows: [row(1, 'Anna Rossi', 'Collaudo'), row(2, 'Luca Verdi', null)] };
 };
 beforeEach(() => {
-  cells = {}; canEdit = true; custom = []; me = { memberId: null, name: null, status: 'no-match' }; costs = undefined;
+  onMembersChanged = jest.fn(); cells = {}; canEdit = true; custom = []; me = { memberId: null, name: null, status: 'no-match' }; costs = undefined;
   Object.values(service).forEach(fn => fn.mockReset?.()); downloadAbsencesPdf.mockClear();
   service.getAbsences.mockImplementation(async (from, to) => {
     const [fy, fm] = from.split('-').map(Number); const [ty, tm] = to.split('-').map(Number); const months = [];
@@ -30,7 +30,8 @@ beforeEach(() => {
   service.setAbsenceRange.mockResolvedValue({ set: 5, removed: 0, skippedNonWorking: 2, keptExisting: 1 });
   service.downloadAbsencesExcel.mockResolvedValue();
 });
-const mount = () => render(<AbsencesPanel ambienteId={1} members={members} onUnauthorized={jest.fn()} />);
+let onMembersChanged = jest.fn();
+const mount = () => render(<AbsencesPanel ambienteId={1} members={members} onUnauthorized={jest.fn()} onMembersChanged={onMembersChanged} />);
 const now = new Date(); const MONTH_NAME = ['Gennaio', 'Febbraio', 'Marzo', 'Aprile', 'Maggio', 'Giugno', 'Luglio', 'Agosto', 'Settembre', 'Ottobre', 'Novembre', 'Dicembre'][now.getMonth()];
 const cellOf = (name, day) => screen.getByRole('button', { name: new RegExp(`^${name}, ${day} `) });
 const monthSections = () => screen.queryAllByRole('region').filter(r => r.tagName === 'SECTION' && /^abs-month-/.test(r.id));
@@ -539,5 +540,38 @@ describe('Riempi con L: i giorni vuoti del periodo diventano giorni di lavoro', 
   });
   test('un 401 avvisa l\'app', async () => {
     const onUnauthorized = jest.fn(); service.fillWorkDays.mockRejectedValue(new Error('401')); render(<AbsencesPanel ambienteId={1} members={members} onUnauthorized={onUnauthorized} />); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Riempi con L' })); await waitFor(() => expect(onUnauthorized).toHaveBeenCalled());
+  });
+});
+
+describe('Data Ingresso ricavata dal primo giorno di lavoro: la tabella Risorse si aggiorna da sola', () => {
+  test('un clic che scrive una Data Ingresso (entryDatesSet > 0) fa ricaricare le risorse', async () => {
+    service.setAbsenceDay.mockResolvedValue({ saved: true, entryDatesSet: 1 }); mount(); await waitGrid(); fireEvent.click(within(screen.getByLabelText('Legenda e pennello')).getByRole('button', { name: 'L Lavoro' })); fireEvent.click(cellOf('Anna Rossi', weekday));
+    await waitFor(() => expect(onMembersChanged).toHaveBeenCalledTimes(1));
+  });
+  test('un clic che non scrive nessuna data (entryDatesSet = 0, o assente) non ricarica le risorse', async () => {
+    service.setAbsenceDay.mockResolvedValue({ saved: true, entryDatesSet: 0 }); mount(); await waitGrid(); fireEvent.click(cellOf('Anna Rossi', weekday)); await waitFor(() => expect(service.setAbsenceDay).toHaveBeenCalled()); await waitFor(() => expect(service.getAbsences.mock.calls.length).toBeGreaterThan(1));
+    expect(onMembersChanged).not.toHaveBeenCalled();
+  });
+  test('un periodo inserito (Inserisci un periodo) che scrive una data fa ricaricare le risorse', async () => {
+    service.setAbsenceRange.mockResolvedValue({ set: 3, removed: 0, skippedNonWorking: 0, keptExisting: 0, entryDatesSet: 2 }); mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: /Inserisci un periodo/ })); const dialog = await screen.findByRole('dialog'); fireEvent.click(within(dialog).getByRole('button', { name: /^(Inserisci|Applica|Salva)/ }));
+    await waitFor(() => expect(service.setAbsenceRange).toHaveBeenCalled()); await waitFor(() => expect(onMembersChanged).toHaveBeenCalledTimes(1));
+  });
+  test('«X → L» confermata, se il server ha scritto delle date, fa ricaricare le risorse', async () => {
+    const people = [{ memberId: 1, name: 'Anna Rossi', x: 2, m: 0, p: 0, days: 2 }]; service.convertImportedDays.mockResolvedValueOnce({ applied: false, rows: 2, days: 2, people, keptAsHoliday: 0 }).mockResolvedValueOnce({ applied: true, rows: 2, days: 2, people, keptAsHoliday: 0, entryDatesSet: 1 });
+    mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'X → L' })); const dialog = await screen.findByRole('dialog', { name: 'Da X a giorni di lavoro' }); fireEvent.click(await within(dialog).findByRole('button', { name: 'Converti 2 giorni' })); await within(dialog).findByText(/Fatto:/);
+    expect(onMembersChanged).toHaveBeenCalledTimes(1);
+  });
+  test('«X → L» che non scrive date non ricarica le risorse; l\'anteprima non le ricarica mai', async () => {
+    const people = [{ memberId: 1, name: 'Anna Rossi', x: 2, m: 0, p: 0, days: 2 }]; service.convertImportedDays.mockResolvedValueOnce({ applied: false, rows: 2, days: 2, people, keptAsHoliday: 0 }).mockResolvedValueOnce({ applied: true, rows: 2, days: 2, people, keptAsHoliday: 0, entryDatesSet: 0 });
+    mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'X → L' })); const dialog = await screen.findByRole('dialog', { name: 'Da X a giorni di lavoro' }); await within(dialog).findByRole('button', { name: 'Converti 2 giorni' }); expect(onMembersChanged).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Converti 2 giorni' })); await within(dialog).findByText(/Fatto:/); expect(onMembersChanged).not.toHaveBeenCalled();
+  });
+  test('«Riempi con L» non ricarica le risorse: le sue L non fissano nessuna data', async () => {
+    service.fillWorkDays.mockResolvedValueOnce({ applied: false, rows: 5, cost: 500, people: [{ memberId: 1, name: 'Anna Rossi', days: 5, cost: 500 }], withoutCor: [], outsideOrganico: 0 }).mockResolvedValueOnce({ applied: true, rows: 5, cost: 500, people: [], withoutCor: [], outsideOrganico: 0, entryDatesSet: 9 });
+    mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Riempi con L' })); const dialog = await screen.findByRole('dialog', { name: 'Riempi i giorni vuoti con L' }); fireEvent.click(await within(dialog).findByRole('button', { name: 'Inserisci 5 giorni L' })); await within(dialog).findByText(/Fatto:/);
+    expect(onMembersChanged).not.toHaveBeenCalled();
+  });
+  test('senza il collegamento (pannello usato da solo) non succede niente di strano', async () => {
+    service.setAbsenceDay.mockResolvedValue({ saved: true, entryDatesSet: 1 }); render(<AbsencesPanel ambienteId={1} members={members} onUnauthorized={jest.fn()} />); await waitGrid(); fireEvent.click(cellOf('Anna Rossi', weekday)); await waitFor(() => expect(service.setAbsenceDay).toHaveBeenCalled());
   });
 });
