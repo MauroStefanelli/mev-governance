@@ -90,11 +90,11 @@ describe('the link «Apri il capitolo completo del manuale →» opens the manua
     const panel = await opens('Grafici'); fireEvent.click(within(panel).getByRole('button', { name: 'Apri il capitolo completo del manuale →' }));
     expect(document.querySelector('dialog.tow-manual h3')).toHaveTextContent('Leggere i grafici'); expect(document.querySelector('dialog.tow-manual h2')).toHaveTextContent('Grafici');
   });
-  test('Team, per chi non è amministratore: l\'aiuto «?» e il manuale parlano solo di «Ferie e Permessi» e il link apre il capitolo delle ferie', async () => {
+  test('Team, per chi non è amministratore: l\'aiuto «?» e il manuale parlano solo di «Gestione Presenze» e il link apre il capitolo delle ferie', async () => {
     global.__svc.getAbsences = jest.fn(async () => ({ from: '2026-01-01', to: '2026-01-31', contract: 'C', kinds: [{ code: 'X', label: 'Giorno intero', weight: 1, group: 'ferie', color: '92D050' }], months: [], customHolidays: [], canEdit: false, me: { status: 'ok', memberId: 1, name: 'Anna' }, rows: [] }));
     const TeamPage = require('./TeamPage').default; render(<><PageManual page="team" role="Editor" roles={['Editor']} /><TeamPage ambienteId={1} role="Editor" roles={['Editor']} onUnauthorized={() => {}} /></>);
-    const panel = await opens('Ferie e Permessi'); expect(panel.textContent).not.toMatch(/Cerca risorsa|Nuovo membro|Modifica membro|Importa Excel/); expect(panel.textContent).toContain('La mia riga');
-    fireEvent.click(within(panel).getByRole('button', { name: 'Apri il capitolo completo del manuale →' })); expect(document.querySelector('dialog.tow-manual h3')).toHaveTextContent('Ferie e permessi'); expect(document.querySelector('dialog.tow-manual h2')).toHaveTextContent('Ferie e Permessi');
+    const panel = await opens('Gestione Presenze'); expect(panel.textContent).not.toMatch(/Cerca risorsa|Nuovo membro|Modifica membro|Importa Excel/); expect(panel.textContent).toContain('La mia riga');
+    fireEvent.click(within(panel).getByRole('button', { name: 'Apri il capitolo completo del manuale →' })); expect(document.querySelector('dialog.tow-manual h3')).toHaveTextContent('Gestione Presenze'); expect(document.querySelector('dialog.tow-manual h2')).toHaveTextContent('Gestione Presenze');
     expect(document.querySelector('dialog.tow-manual').textContent).not.toContain('Costo al mese');
   });
   test('Team: the manual opens on «Risorse del team»', async () => {

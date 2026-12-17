@@ -30,26 +30,26 @@ describe('«Benvenuto» o «Benvenuta»', () => {
 
 describe('la card del Team nella Home', () => {
   test.each([['Admin'], ['SuperAdmin']])('un %s vede «Gestione Team» con la descrizione dell\'anagrafica', role => {
-    show({ role, roles: [role] }); expect(screen.getByText('Gestione Team')).toBeInTheDocument(); expect(screen.getByText(/Anagrafica delle risorse del team/)).toBeInTheDocument(); expect(screen.queryByText('Ferie e Permessi')).toBeNull();
+    show({ role, roles: [role] }); expect(screen.getByText('Gestione Team')).toBeInTheDocument(); expect(screen.getByText(/Anagrafica delle risorse del team/)).toBeInTheDocument(); expect(screen.queryByText('Gestione Presenze')).toBeNull();
   });
-  test.each([['Editor'], ['Developer']])('un %s vede «Ferie e Permessi» e non l\'anagrafica', role => {
-    show({ role, roles: [role] }); expect(screen.getByText('Ferie e Permessi')).toBeInTheDocument(); expect(screen.getByText(/consulta tutti, modifica le tue/)).toBeInTheDocument(); expect(screen.queryByText('Gestione Team')).toBeNull(); expect(screen.queryByText(/Anagrafica delle risorse/)).toBeNull();
+  test.each([['Editor'], ['Developer']])('un %s vede «Gestione Presenze» e non l\'anagrafica', role => {
+    show({ role, roles: [role] }); expect(screen.getByText('Gestione Presenze')).toBeInTheDocument(); expect(screen.getByText(/consulta tutti, modifica le tue/)).toBeInTheDocument(); expect(screen.queryByText('Gestione Team')).toBeNull(); expect(screen.queryByText(/Anagrafica delle risorse/)).toBeNull();
   });
-  test('un Client con la pagina assegnata la vede come «Ferie e Permessi»', () => { show({ role: 'Client', roles: ['Client'], clientPages: ['team'] }); expect(screen.getByText('Ferie e Permessi')).toBeInTheDocument(); expect(screen.queryByText('Gestione Team')).toBeNull(); });
-  test('un Client senza la pagina assegnata non la vede affatto', () => { show({ role: 'Client', roles: ['Client'], clientPages: [] }); expect(screen.queryByText('Ferie e Permessi')).toBeNull(); expect(screen.queryByText('Gestione Team')).toBeNull(); });
+  test('un Client con la pagina assegnata la vede come «Gestione Presenze»', () => { show({ role: 'Client', roles: ['Client'], clientPages: ['team'] }); expect(screen.getByText('Gestione Presenze')).toBeInTheDocument(); expect(screen.queryByText('Gestione Team')).toBeNull(); });
+  test('un Client senza la pagina assegnata non la vede affatto', () => { show({ role: 'Client', roles: ['Client'], clientPages: [] }); expect(screen.queryByText('Gestione Presenze')).toBeNull(); expect(screen.queryByText('Gestione Team')).toBeNull(); });
   test('un Editor con il ruolo Admin nel contratto vede «Gestione Team» (conta il ruolo del contratto)', () => { show({ role: 'Editor', roles: ['Editor', 'Admin'] }); expect(screen.getByText('Gestione Team')).toBeInTheDocument(); });
-  test('un Admin di account ma solo Editor nel contratto attivo vede «Ferie e Permessi»', () => { show({ role: 'Admin', roles: ['Editor'] }); expect(screen.getByText('Ferie e Permessi')).toBeInTheDocument(); expect(screen.queryByText('Gestione Team')).toBeNull(); });
+  test('un Admin di account ma solo Editor nel contratto attivo vede «Gestione Presenze»', () => { show({ role: 'Admin', roles: ['Editor'] }); expect(screen.getByText('Gestione Presenze')).toBeInTheDocument(); expect(screen.queryByText('Gestione Team')).toBeNull(); });
   test('la card apre sempre la stessa pagina (il Team)', () => {
-    const calls = []; show({ role: 'Editor', roles: ['Editor'], onNavigate: id => calls.push(id) }); screen.getByText('Ferie e Permessi').closest('button').click(); expect(calls).toEqual(['team']);
+    const calls = []; show({ role: 'Editor', roles: ['Editor'], onNavigate: id => calls.push(id) }); screen.getByText('Gestione Presenze').closest('button').click(); expect(calls).toEqual(['team']);
   });
-  test('l\'amministratore può nascondere la pagina a un ruolo dalla matrice dei permessi: allora non c\'è nessuna delle due', () => { show({ role: 'Editor', roles: ['Editor'], appPerms: { team: { canView: false, canEdit: false } } }); expect(screen.queryByText('Ferie e Permessi')).toBeNull(); expect(screen.queryByText('Gestione Team')).toBeNull(); });
+  test('l\'amministratore può nascondere la pagina a un ruolo dalla matrice dei permessi: allora non c\'è nessuna delle due', () => { show({ role: 'Editor', roles: ['Editor'], appPerms: { team: { canView: false, canEdit: false } } }); expect(screen.queryByText('Gestione Presenze')).toBeNull(); expect(screen.queryByText('Gestione Team')).toBeNull(); });
 });
 
 describe('la guida rapida della Home segue il ruolo', () => {
   beforeEach(() => { HTMLDialogElement.prototype.showModal = jest.fn(function () { this.setAttribute('open', ''); }); HTMLDialogElement.prototype.close = jest.fn(function () { this.removeAttribute('open'); }); HTMLElement.prototype.scrollTo = jest.fn(); });
-  const teamChapter = () => { fireEvent.click(screen.getByRole('button', { name: /Guida rapida/ })); const nav = document.querySelector('nav[aria-label="Indice del manuale"]'); const entry = [...nav.querySelectorAll('button')].find(b => /Gestione Team|Ferie e Permessi/.test(b.textContent)); fireEvent.click(entry); return { index: nav.textContent, title: document.querySelector('dialog.tow-manual h3').textContent, content: document.querySelector('dialog.tow-manual article').textContent }; };
-  test('chi non è amministratore trova «Ferie e Permessi», senza costi né anagrafica; l\'amministratore «Gestione Team» con la sua descrizione', () => {
-    const view = show({ role: 'Editor', roles: ['Editor'] }); const member = teamChapter(); expect(member.title).toBe('Ferie e Permessi'); expect(member.index).not.toContain('Gestione Team'); expect(member.content).toContain('consulti tutti e modifichi le tue'); expect(member.content).not.toMatch(/anagrafica|costi/i); view.unmount();
+  const teamChapter = () => { fireEvent.click(screen.getByRole('button', { name: /Guida rapida/ })); const nav = document.querySelector('nav[aria-label="Indice del manuale"]'); const entry = [...nav.querySelectorAll('button')].find(b => /Gestione Team|Gestione Presenze/.test(b.textContent)); fireEvent.click(entry); return { index: nav.textContent, title: document.querySelector('dialog.tow-manual h3').textContent, content: document.querySelector('dialog.tow-manual article').textContent }; };
+  test('chi non è amministratore trova «Gestione Presenze», senza costi né anagrafica; l\'amministratore «Gestione Team» con la sua descrizione', () => {
+    const view = show({ role: 'Editor', roles: ['Editor'] }); const member = teamChapter(); expect(member.title).toBe('Gestione Presenze'); expect(member.index).not.toContain('Gestione Team'); expect(member.content).toContain('consulti tutti e modifichi le tue'); expect(member.content).not.toMatch(/anagrafica|costi/i); view.unmount();
     show({ role: 'Admin', roles: ['Admin'] }); const admin = teamChapter(); expect(admin.title).toBe('Gestione Team'); expect(admin.content).toMatch(/anagrafica e costi/);
   });
 });

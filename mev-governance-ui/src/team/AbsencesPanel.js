@@ -326,7 +326,7 @@ export default function AbsencesPanel({ ambienteId, members, onUnauthorized }) {
 
     {data && !canEdit && data.me?.status === 'ok' && <p role="status" className="abs-ok abs-mine">Sei <b>{data.me.name}</b>: puoi inserire e togliere le tue ferie e i tuoi permessi nella tua riga. Le altre righe sono in sola lettura.</p>}
     {myNote && <p role="note" className="abs-note abs-mine">{myNote}</p>}
-    {loading && !data && <p className="abs-muted" role="status">Caricamento ferie e permessi…</p>}
+    {loading && !data && <p className="abs-muted" role="status">Caricamento delle presenze…</p>}
     {data && shownMonths.length > 1 && <PeriodSummary months={shownMonths} />}
     {data && shownMonths.map(month => <MonthGrid key={`${month.year}-${month.month}`} month={month} data={data} onCell={onCell} pending={pending} />)}
     {data && <p className="abs-muted abs-foot">I totali contano solo i giorni lavorativi: un’assenza scritta su un sabato, una domenica o una festività non toglie nulla. Periodo massimo {MAX_MONTHS} mesi.</p>}

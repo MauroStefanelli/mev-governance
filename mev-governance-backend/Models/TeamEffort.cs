@@ -9,6 +9,6 @@ public class TeamEffort
     /// <summary>Il primo giorno del mese (es. 2026-03-01).</summary>
     public DateOnly Month { get; set; }
     public decimal Days { get; set; }
-    /// <summary>Le giornate che l'ultimo import ha messo nel calendario «Ferie e Permessi» per questo mese. Servono a capire se un nuovo import cambia qualcosa.</summary>
+    /// <summary>Le giornate che l'ultimo import ha messo nel calendario «Gestione Presenze» per questo mese. Servono a capire se un nuovo import cambia qualcosa.</summary>
     public decimal? AppliedDays { get; set; }
 }

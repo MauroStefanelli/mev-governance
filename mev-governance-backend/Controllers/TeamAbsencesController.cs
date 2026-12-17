@@ -6,7 +6,7 @@ using MevGovernanceBackend.Services;
 
 namespace MevGovernanceBackend.Controllers;
 
-// Ferie e permessi delle risorse del Team. Tutti quelli che vedono la pagina leggono; scrivono solo Admin e SuperAdmin (come l'anagrafica del Team).
+// Gestione Presenze delle risorse del Team (ferie, permessi, recuperi e giorni di lavoro). Tutti quelli che vedono la pagina leggono; scrivono solo Admin e SuperAdmin (come l'anagrafica del Team).
 [ApiController]
 [Route("api/team/absences")]
 [Authorize]
@@ -83,7 +83,7 @@ public class TeamAbsencesController : BaseController
         var months = AbsenceReport.Build(first, last, members, _db.TeamAbsences.Where(a => a.AmbienteId == environment && a.Day >= first && a.Day <= last).ToList(), _db.TeamHolidays.Where(h => h.AmbienteId == environment && h.Day >= first && h.Day <= last).ToList());
         var contract = _db.Ambienti.Where(a => a.Id == environment).Select(a => a.CodiceContratto).FirstOrDefault();
         var bytes = AbsenceWorkbookExport.Build(months, DateTime.Now, contract, $"{months.First().Label} – {months.Last().Label}");
-        return File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"Ferie e permessi {first:yyyyMM}-{last:yyyyMM}.xlsx");
+        return File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"Gestione Presenze {first:yyyyMM}-{last:yyyyMM}.xlsx");
     }
 
     // ── POST api/team/absences/import/preview: legge il file e dice cosa farebbe, senza scrivere nulla ──

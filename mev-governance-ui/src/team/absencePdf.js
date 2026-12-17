@@ -10,7 +10,7 @@ export function pdfModel(data, { now = new Date() } = {}) {
   const subject = `${data.months[0].label} – ${data.months[data.months.length - 1].label}`;
   const stamp = `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
   return {
-    title: 'Ferie e permessi', subtitle: [contract ? `Contratto ${contract}` : '', subject, `Aggiornato al ${stamp}`].filter(Boolean).join(' · '),
+    title: 'Gestione Presenze', subtitle: [contract ? `Contratto ${contract}` : '', subject, `Aggiornato al ${stamp}`].filter(Boolean).join(' · '),
     fileName: `${fileStem(data.from, data.to)}.pdf`,
     months: data.months.map(month => ({ label: month.label, workingDays: month.workingDays, holidays: month.days.filter(d => d.holiday).map(d => `${d.day}: ${d.holiday}`), month })),
     summary: summarize(data.months, { withWorked: false }), legend: data.kinds,
@@ -29,7 +29,7 @@ function legend(doc, y, kinds, left) {
 
 function footer(doc, page, total, stamp) {
   const w = doc.internal.pageSize.getWidth(); const h = doc.internal.pageSize.getHeight();
-  doc.setFontSize(7.5); doc.setTextColor(120); doc.setFont('helvetica', 'normal'); doc.text(`Ferie e permessi · ${stamp}`, 10, h - 6); doc.text(`Pagina ${page} di ${total}`, w - 10, h - 6, { align: 'right' });
+  doc.setFontSize(7.5); doc.setTextColor(120); doc.setFont('helvetica', 'normal'); doc.text(`Gestione Presenze · ${stamp}`, 10, h - 6); doc.text(`Pagina ${page} di ${total}`, w - 10, h - 6, { align: 'right' });
 }
 
 function monthPage(doc, entry, kinds, top) {
@@ -71,7 +71,7 @@ function monthPage(doc, entry, kinds, top) {
 export async function buildAbsencesPdf(data, options = {}) {
   const { jsPDF } = await import('jspdf');
   const model = pdfModel(data, options); const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-  doc.setProperties({ title: `${model.title} · ${model.subtitle}`, subject: 'Ferie e permessi delle risorse', creator: 'MEV Governance' });
+  doc.setProperties({ title: `${model.title} · ${model.subtitle}`, subject: 'Presenze e assenze delle risorse', creator: 'MEV Governance' });
   const stamp = model.subtitle.split(' · ').pop();
   // copertina del periodo + riepilogo (se piu' di un mese), poi un mese per pagina
   if (model.months.length > 1) {

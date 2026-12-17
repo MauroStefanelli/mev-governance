@@ -20,7 +20,7 @@ public class TeamController : BaseController
 
     // ── GET /api/team ─────────────────────────────────────────────────────────
     // L'anagrafica completa (costi, grade, CDC, e-mail, note) la leggono solo Admin e SuperAdmin. Chiunque altro nel contratto riceve il minimo che serve a
-    // «Ferie e permessi»: chi c'e' (id, nome, ambito) e da quando a quando e' in servizio. Prima la riceveva intera chiunque fosse autenticato.
+    // «Gestione Presenze»: chi c'e' (id, nome, ambito) e da quando a quando e' in servizio. Prima la riceveva intera chiunque fosse autenticato.
     [HttpGet]
     public IActionResult GetAll()
     {
@@ -155,7 +155,7 @@ public class TeamController : BaseController
             if (days == 0) { if (current != null) { _db.TeamEfforts.Remove(current); plan.EffortsRemoved++; } }
             else if (current == null) { current = new TeamEffort { AmbienteId = ambienteId, TeamMemberId = member.Id, Month = month, Days = days }; _db.TeamEfforts.Add(current); saved.Add(current); plan.EffortsAdded++; }
             else if (current.Days != days) { current.Days = days; plan.EffortsUpdated++; }
-            // Il calendario «Ferie e Permessi»: si rifa SOLO se le giornate di questo mese sono nuove o cambiate rispetto all'ultima volta.
+            // Il calendario «Gestione Presenze»: si rifa SOLO se le giornate di questo mese sono nuove o cambiate rispetto all'ultima volta.
             // Cosi' rifare lo stesso import non sposta i giorni, e chi ha tolto o spostato una X a mano non se la ritrova.
             if (current != null && days > 0 && current.AppliedDays == days) continue;
             if (current == null && days == 0) continue;
@@ -175,7 +175,7 @@ public class TeamController : BaseController
     }
 
     // ── GET /api/team/efforts ─────────────────────────────────────────────────
-    // Le giornate lavorate per mese di ogni risorsa e il loro costo, calcolati dal calendario «Ferie e Permessi» di questo contratto (X = 1 giornata, M e P = mezza giornata) x il COR.
+    // Le giornate lavorate per mese di ogni risorsa e il loro costo, calcolati dal calendario «Gestione Presenze» di questo contratto (X = 1 giornata, M e P = mezza giornata) x il COR.
     // Non e' un dato salvato: segue ogni modifica del calendario. Solo Admin e SuperAdmin (come l'anagrafica con i costi).
     [HttpGet("efforts")]
     [Authorize(Policy = "AdminOrSuper")]

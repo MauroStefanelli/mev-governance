@@ -286,7 +286,7 @@ const tdSt = () => ({ padding: "9px 10px", fontSize: "13px", color: "#1e293b", b
 
 // ── Pagina principale ──────────────────────────────────────────────────────────
 export default function TeamPage({ onUnauthorized, ambienteId, role, roles }) {
-  // Admin e SuperAdmin: anagrafica «Risorse» (costi, grade, e-mail...), creazione degli accessi, gestione dei membri. Gli altri vedono soltanto «Ferie e permessi». Il server ricontrolla tutto.
+  // Admin e SuperAdmin: anagrafica «Risorse» (costi, grade, e-mail...), creazione degli accessi, gestione dei membri. Gli altri vedono soltanto «Gestione Presenze». Il server ricontrolla tutto.
   // Stesso criterio di App.js e della Home: contano i ruoli del contratto attivo (se non ci sono, il ruolo dell'account)
   const myRoles = Array.isArray(roles) && roles.length > 0 ? roles : (role ? [role] : []);
   const isTeamAdmin = myRoles.some(r => r === "Admin" || r === "SuperAdmin");
@@ -302,7 +302,7 @@ export default function TeamPage({ onUnauthorized, ambienteId, role, roles }) {
   // Le risorse destaffate (con una «Data Uscita» già passata) si mostrano o si nascondono con il tasto nella barra; la scelta resta per la prossima volta
   const [showDestaffati, setShowDestaffatiState] = useState(() => localStorage.getItem("team_showDestaffati") === "1");
   const setShowDestaffati = (fn) => setShowDestaffatiState(prev => { const next = typeof fn === "function" ? fn(prev) : fn; localStorage.setItem("team_showDestaffati", next ? "1" : "0"); return next; });
-  // «Risorse» (anagrafica con costi, grade, CDC, e-mail) e' solo di Admin e SuperAdmin; gli altri vedono soltanto «Ferie e permessi»
+  // «Risorse» (anagrafica con costi, grade, CDC, e-mail) e' solo di Admin e SuperAdmin; gli altri vedono soltanto «Gestione Presenze»
   const [tab, setTabState] = useState(() => isTeamAdmin ? "anagrafica" : "ferie");
   const activeTab = isTeamAdmin ? tab : "ferie";
   const setTab = setTabState;
@@ -428,17 +428,17 @@ export default function TeamPage({ onUnauthorized, ambienteId, role, roles }) {
 
       {/* ── Page header ── */}
       <div style={{ marginBottom: "24px" }}>
-        <h1 style={{ margin: 0, fontSize: "26px", fontWeight: 800, color: "#0f172a", letterSpacing: "-0.5px", display: "flex", alignItems: "center", gap: 8 }}>{isTeamAdmin ? "Gestione Team" : "Gestione Presenze"}<HelpHint topic={isTeamAdmin ? HELP.team : HELP.teamMember} label={isTeamAdmin ? "Gestione Team" : "Ferie e Permessi"} /></h1>
+        <h1 style={{ margin: 0, fontSize: "26px", fontWeight: 800, color: "#0f172a", letterSpacing: "-0.5px", display: "flex", alignItems: "center", gap: 8 }}>{isTeamAdmin ? "Gestione Team" : "Gestione Presenze"}<HelpHint topic={isTeamAdmin ? HELP.team : HELP.teamMember} label={isTeamAdmin ? "Gestione Team" : "Gestione Presenze"} /></h1>
         {isTeamAdmin
           ? <p style={{ margin: "4px 0 0", fontSize: "14px", color: "#94a3b8" }}>{rows.length} risorse totali · {attivi.length} attive · {destaffati.length} destaffate</p>
-          : <p style={{ margin: "4px 0 0", fontSize: "14px", color: "#94a3b8" }}>Il calendario di ferie e permessi del team.</p>}
+          : <p style={{ margin: "4px 0 0", fontSize: "14px", color: "#94a3b8" }}>Il calendario delle presenze del team.</p>}
       </div>
 
       {isTeamAdmin && <div className="abs-tabs" role="tablist" aria-label="Sezioni del Team">
         <button type="button" role="tab" id="team-tab-anagrafica" aria-selected={tab === "anagrafica"} aria-controls="team-panel-anagrafica" className="abs-tab" onClick={() => setTab("anagrafica")}>Risorse</button>
-        <button type="button" role="tab" id="team-tab-ferie" aria-selected={tab === "ferie"} aria-controls="team-panel-ferie" className="abs-tab" onClick={() => setTab("ferie")}>Ferie e permessi</button>
+        <button type="button" role="tab" id="team-tab-ferie" aria-selected={tab === "ferie"} aria-controls="team-panel-ferie" className="abs-tab" onClick={() => setTab("ferie")}>Gestione Presenze</button>
       </div>}
-      {activeTab === "ferie" && <div role="tabpanel" id="team-panel-ferie" aria-labelledby={isTeamAdmin ? "team-tab-ferie" : undefined} aria-label={isTeamAdmin ? undefined : "Ferie e permessi"}>
+      {activeTab === "ferie" && <div role="tabpanel" id="team-panel-ferie" aria-labelledby={isTeamAdmin ? "team-tab-ferie" : undefined} aria-label={isTeamAdmin ? undefined : "Gestione Presenze"}>
         <AbsencesPanel ambienteId={ambienteId} members={rows.filter(isAttiva)} onUnauthorized={onUnauthorized} />
       </div>}
       {isTeamAdmin && <div role="tabpanel" id="team-panel-anagrafica" aria-labelledby="team-tab-anagrafica" hidden={activeTab !== "anagrafica"}>

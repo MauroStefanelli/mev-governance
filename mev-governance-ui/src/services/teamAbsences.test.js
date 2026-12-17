@@ -57,9 +57,9 @@ test('l’Excel si scarica con il nome che dà il server; se il server non lo d�
   const saved = []; const create = URL.createObjectURL; const revoke = URL.revokeObjectURL; URL.createObjectURL = jest.fn(() => 'blob:x'); URL.revokeObjectURL = jest.fn();
   const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function record() { saved.push(this.download); });
   try {
-    global.fetch.mockResolvedValueOnce({ status: 200, ok: true, blob: async () => new Blob(['x']), headers: { get: () => 'attachment; filename="Ferie e permessi 202601-202603.xlsx"' } }); await downloadAbsencesExcel('2026-01-01', '2026-03-31');
+    global.fetch.mockResolvedValueOnce({ status: 200, ok: true, blob: async () => new Blob(['x']), headers: { get: () => 'attachment; filename="Gestione Presenze 202601-202603.xlsx"' } }); await downloadAbsencesExcel('2026-01-01', '2026-03-31');
     global.fetch.mockResolvedValueOnce({ status: 200, ok: true, blob: async () => new Blob(['x']), headers: { get: () => null } }); await downloadAbsencesExcel('2026-04-01', '2026-06-30');
-    expect(saved).toEqual(['Ferie e permessi 202601-202603.xlsx', 'Ferie e permessi 202604-202606.xlsx']); expect(lastCall()[0]).toMatch(/\/absences\/export\?from=2026-04-01&to=2026-06-30$/);
+    expect(saved).toEqual(['Gestione Presenze 202601-202603.xlsx', 'Gestione Presenze 202604-202606.xlsx']); expect(lastCall()[0]).toMatch(/\/absences\/export\?from=2026-04-01&to=2026-06-30$/);
   } finally { click.mockRestore(); URL.createObjectURL = create; URL.revokeObjectURL = revoke; }
 });
 test('un errore di esportazione non scarica nulla e dice perché', async () => {

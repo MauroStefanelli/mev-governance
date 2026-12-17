@@ -14,19 +14,19 @@ beforeEach(() => {
 
 test('la pagina Team ha due schede e si apre sulle risorse, come prima', async () => {
   render(<TeamPage ambienteId={1} onUnauthorized={() => {}} role="Admin" roles={['Admin']} />); const tabs = await screen.findByRole('tablist', { name: 'Sezioni del Team' });
-  expect(within(tabs).getAllByRole('tab').map(t => t.textContent)).toEqual(['Risorse', 'Ferie e permessi']); expect(screen.getByRole('tab', { name: 'Risorse' })).toHaveAttribute('aria-selected', 'true'); expect(screen.getByText(/Team Attivo/)).toBeVisible(); expect(service.getAbsences).not.toHaveBeenCalled();
+  expect(within(tabs).getAllByRole('tab').map(t => t.textContent)).toEqual(['Risorse', 'Gestione Presenze']); expect(screen.getByRole('tab', { name: 'Risorse' })).toHaveAttribute('aria-selected', 'true'); expect(screen.getByText(/Team Attivo/)).toBeVisible(); expect(service.getAbsences).not.toHaveBeenCalled();
 });
-test('la scheda «Ferie e permessi» si apre solo al clic e carica le assenze; la tabella delle risorse resta ma nascosta', async () => {
-  render(<TeamPage ambienteId={1} onUnauthorized={() => {}} role="Admin" roles={['Admin']} />); await screen.findByRole('tablist'); fireEvent.click(screen.getByRole('tab', { name: 'Ferie e permessi' }));
-  await waitFor(() => expect(service.getAbsences).toHaveBeenCalled()); expect(screen.getByRole('tab', { name: 'Ferie e permessi' })).toHaveAttribute('aria-selected', 'true'); expect(document.getElementById('team-panel-anagrafica')).not.toBeVisible();
+test('la scheda «Gestione Presenze» si apre solo al clic e carica le assenze; la tabella delle risorse resta ma nascosta', async () => {
+  render(<TeamPage ambienteId={1} onUnauthorized={() => {}} role="Admin" roles={['Admin']} />); await screen.findByRole('tablist'); fireEvent.click(screen.getByRole('tab', { name: 'Gestione Presenze' }));
+  await waitFor(() => expect(service.getAbsences).toHaveBeenCalled()); expect(screen.getByRole('tab', { name: 'Gestione Presenze' })).toHaveAttribute('aria-selected', 'true'); expect(document.getElementById('team-panel-anagrafica')).not.toBeVisible();
   fireEvent.click(screen.getByRole('tab', { name: 'Risorse' })); expect(document.getElementById('team-panel-anagrafica')).toBeVisible(); expect(screen.queryByRole('button', { name: /Inserisci un periodo/ })).toBeNull();
 });
-test('a Ferie e permessi arrivano solo le risorse ATTIVE (chi è uscito non si può selezionare)', async () => {
-  render(<TeamPage ambienteId={1} onUnauthorized={() => {}} role="Admin" roles={['Admin']} />); await screen.findByRole('tablist'); fireEvent.click(screen.getByRole('tab', { name: 'Ferie e permessi' })); await waitFor(() => expect(service.getAbsences).toHaveBeenCalled());
+test('a Gestione Presenze arrivano solo le risorse ATTIVE (chi è uscito non si può selezionare)', async () => {
+  render(<TeamPage ambienteId={1} onUnauthorized={() => {}} role="Admin" roles={['Admin']} />); await screen.findByRole('tablist'); fireEvent.click(screen.getByRole('tab', { name: 'Gestione Presenze' })); await waitFor(() => expect(service.getAbsences).toHaveBeenCalled());
   fireEvent.click(await screen.findByRole('button', { name: /Inserisci un periodo/ })); const options = [...within(screen.getByRole('dialog')).getByLabelText('Risorsa').querySelectorAll('option')].map(o => o.textContent); expect(options).toEqual(['Anna Rossi', 'Mario Neri']);
 });
 test('i tasti delle due schede hanno una dimensione adatta al tocco e un nome accessibile', async () => {
-  render(<TeamPage ambienteId={1} onUnauthorized={() => {}} role="Admin" roles={['Admin']} />); const tab = await screen.findByRole('tab', { name: 'Ferie e permessi' }); expect(tab).toHaveAttribute('aria-controls', 'team-panel-ferie'); expect(tab.className).toContain('abs-tab');
+  render(<TeamPage ambienteId={1} onUnauthorized={() => {}} role="Admin" roles={['Admin']} />); const tab = await screen.findByRole('tab', { name: 'Gestione Presenze' }); expect(tab).toHaveAttribute('aria-controls', 'team-panel-ferie'); expect(tab.className).toContain('abs-tab');
 });
 
 // ---------------------------------------------------------------- accesso all'app dalla scheda del membro
@@ -43,7 +43,7 @@ describe('accesso all\'app dalla scheda del Team', () => {
   test('aprendo un membro esistente un Admin vede «Accesso all\'app»', async () => { await openMember('Anna Rossi'); expect(await screen.findByRole('region', { name: 'Accesso all\'app' })).toBeInTheDocument(); await waitFor(() => expect(service.getTeamMemberAccess).toHaveBeenCalledWith(1)); });
   test('un SuperAdmin la vede', async () => { render(<TeamPage ambienteId={1} onUnauthorized={() => {}} role="SuperAdmin" roles={['SuperAdmin']} />); fireEvent.click(await screen.findByText('Anna Rossi')); expect(await screen.findByRole('region', { name: 'Accesso all\'app' })).toBeInTheDocument(); });
   test.each([['Editor'], ['Developer'], ['Bid Manager'], ['Client']])('un %s non vede «Risorse», né le schede dei membri, né l\'accesso all\'app, e il server non viene interrogato per l\'accesso', async role => {
-    render(<TeamPage ambienteId={1} onUnauthorized={() => {}} role={role} roles={[role]} />); await screen.findByRole('heading', { name: /Ferie e Permessi/ });
+    render(<TeamPage ambienteId={1} onUnauthorized={() => {}} role={role} roles={[role]} />); await screen.findByRole('heading', { name: /Gestione Presenze/ });
     expect(screen.queryByRole('tab', { name: 'Risorse' })).toBeNull(); expect(screen.queryByRole('tablist')).toBeNull(); expect(screen.queryByText('Costo al giorno')).toBeNull(); expect(screen.queryByRole('button', { name: /Nuovo membro/ })).toBeNull(); expect(screen.queryByRole('region', { name: 'Accesso all\'app' })).toBeNull();
     expect(service.getTeamMemberAccess).not.toHaveBeenCalled();
   });
@@ -70,13 +70,13 @@ describe('accesso all\'app dalla scheda del Team', () => {
 });
 
 describe('se il ruolo cambia mentre la pagina è aperta (cambio di contratto)', () => {
-  test('da Admin a Editor: la scheda «Risorse» sparisce e resta solo «Ferie e Permessi», anche se era aperta Risorse', async () => {
+  test('da Admin a Editor: la scheda «Risorse» sparisce e resta solo «Gestione Presenze», anche se era aperta Risorse', async () => {
     const { rerender } = render(<TeamPage ambienteId={1} onUnauthorized={() => {}} role="Admin" roles={['Admin']} />); expect(await screen.findByRole('tab', { name: 'Risorse' })).toBeInTheDocument(); expect(screen.getByText('Costo al giorno')).toBeVisible();
-    rerender(<TeamPage ambienteId={2} onUnauthorized={() => {}} role="Editor" roles={['Editor']} />); expect(await screen.findByRole('heading', { name: /Ferie e Permessi/ })).toBeInTheDocument(); expect(screen.queryByRole('tab', { name: 'Risorse' })).toBeNull(); expect(screen.queryByText('Costo al giorno')).toBeNull(); expect(screen.getByRole('tabpanel', { name: 'Ferie e permessi' })).toBeInTheDocument();
+    rerender(<TeamPage ambienteId={2} onUnauthorized={() => {}} role="Editor" roles={['Editor']} />); expect(await screen.findByRole('heading', { name: /Gestione Presenze/ })).toBeInTheDocument(); expect(screen.queryByRole('tab', { name: 'Risorse' })).toBeNull(); expect(screen.queryByText('Costo al giorno')).toBeNull(); expect(screen.getByRole('tabpanel', { name: 'Gestione Presenze' })).toBeInTheDocument();
   });
   test('da Admin a Editor con la scheda di un membro aperta: la scheda non resta visibile', async () => {
     service.getTeamMemberAccess.mockResolvedValue({ memberId: 1, name: 'Anna Rossi', email: 'a@capgemini.com', hasEmail: true, accounts: [], suggestedUsername: 'anna.rossi' });
     const { rerender } = render(<TeamPage ambienteId={1} onUnauthorized={() => {}} role="Admin" roles={['Admin']} />); fireEvent.click(await screen.findByText('Anna Rossi')); expect(await screen.findByText('Modifica membro')).toBeInTheDocument();
-    rerender(<TeamPage ambienteId={2} onUnauthorized={() => {}} role="Editor" roles={['Editor']} />); expect(await screen.findByRole('heading', { name: /Ferie e Permessi/ })).toBeInTheDocument(); expect(screen.queryByText('Modifica membro')).toBeNull();
+    rerender(<TeamPage ambienteId={2} onUnauthorized={() => {}} role="Editor" roles={['Editor']} />); expect(await screen.findByRole('heading', { name: /Gestione Presenze/ })).toBeInTheDocument(); expect(screen.queryByText('Modifica membro')).toBeNull();
   });
 });

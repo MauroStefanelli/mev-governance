@@ -1,4 +1,4 @@
-// Ferie e permessi: la parte senza schermo. Il server calcola giorni lavorativi, festivi e totali; qui ci sono solo il periodo, i tipi e la lettura di cio' che il server restituisce.
+// Gestione Presenze: la parte senza schermo. Il server calcola giorni lavorativi, festivi e totali; qui ci sono solo il periodo, i tipi e la lettura di cio' che il server restituisce.
 
 const pad = n => String(n).padStart(2, '0');
 export const isoDay = (year, month, day) => `${year}-${pad(month)}-${pad(day)}`;
@@ -37,7 +37,7 @@ export const kindOf = (kinds, code) => (kinds || []).find(kind => kind.code === 
 export const textColorFor = hex => { const value = String(hex || 'FFFFFF').replace('#', ''); const [r, g, b] = [0, 2, 4].map(i => parseInt(value.slice(i, i + 2), 16) || 0); return (r * 299 + g * 587 + b * 114) / 1000 > 140 ? '#1f2937' : '#ffffff'; };
 
 // Il nome del file che si scarica, con il periodo.
-export const fileStem = (from, to) => `Ferie e permessi ${from.slice(0, 7).replace('-', '')}-${to.slice(0, 7).replace('-', '')}`;
+export const fileStem = (from, to) => `Gestione Presenze ${from.slice(0, 7).replace('-', '')}-${to.slice(0, 7).replace('-', '')}`;
 
 // Chi puo' modificare: lo dice il server. Admin e SuperAdmin (canEdit) tutte le righe; gli altri solo quella della risorsa con la loro email (me.memberId).
 export const canEditFrom = data => !!data?.canEdit;

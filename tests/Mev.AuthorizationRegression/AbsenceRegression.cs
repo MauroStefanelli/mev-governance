@@ -9,7 +9,7 @@ using MevGovernanceBackend.Data;
 using MevGovernanceBackend.Models;
 using MevGovernanceBackend.Services;
 
-// Ferie e permessi delle risorse del Team: le regole di calcolo, chi puo' scrivere, l'import del file Excel che usate oggi e l'Excel per il cliente (letto davvero).
+// Gestione Presenze delle risorse del Team: le regole di calcolo, chi puo' scrivere, l'import del file Excel che usate oggi e l'Excel per il cliente (letto davvero).
 public static class AbsenceRegression
 {
     static DateOnly D(int y, int m, int d) => new(y, m, d);
@@ -119,12 +119,14 @@ public static class AbsenceRegression
         var ann = db.TeamMembers.First(m => m.AmbienteId == environment.Id && m.Risorsa == "Anna Rossi");
         admin.SetDay(new(ann.Id, "2026-01-12", "X")); admin.SetDay(new(ann.Id, "2026-01-13", "M")); admin.SetDay(new(ann.Id, "2026-02-16", "RP"));
         var export = admin.Export("2026-01-01", "2026-02-28");
-        check(export is FileContentResult f && f.ContentType.Contains("spreadsheetml") && f.FileDownloadName == "Ferie e permessi 202601-202602.xlsx", "l'export e' un .xlsx con il periodo nel nome");
+        check(export is FileContentResult f && f.ContentType.Contains("spreadsheetml") && f.FileDownloadName == "Gestione Presenze 202601-202602.xlsx", "l'export e' un .xlsx con il periodo nel nome");
         using (var book = new XLWorkbook(new MemoryStream(((FileContentResult)export).FileContents)))
         {
             check(book.Worksheets.Select(w => w.Name).SequenceEqual(new[] { "Riepilogo", "Gen 2026", "Feb 2026" }), "un foglio di riepilogo e uno per mese");
+            check(book.Worksheet("Riepilogo").Cell(1, 1).GetString() == "Gestione Presenze · Riepilogo", "il titolo del foglio Riepilogo porta il nome della sezione");
+            check(!book.Worksheets.Any(w => w.CellsUsed().Any(c => c.GetString().StartsWith("Ferie e permessi ·"))), "nessun foglio usa il vecchio nome come titolo");
             var gen = book.Worksheet("Gen 2026"); var header = Enumerable.Range(1, 40).Select(c => gen.Cell(4, c).GetString()).ToList();
-            check(gen.Cell(1, 1).GetString() == "Ferie e permessi · Gennaio 2026" && gen.Cell(2, 1).GetString().Contains("Contratto ABS-1") && gen.Cell(2, 1).GetString().Contains("20 giorni lavorativi"), "il titolo dice il mese, il contratto e i giorni lavorativi");
+            check(gen.Cell(1, 1).GetString() == "Gestione Presenze · Gennaio 2026" && gen.Cell(2, 1).GetString().Contains("Contratto ABS-1") && gen.Cell(2, 1).GetString().Contains("20 giorni lavorativi"), "il titolo dice il mese, il contratto e i giorni lavorativi");
             var rowIndex = Enumerable.Range(6, 6).First(r => gen.Cell(r, 2).GetString() == "Anna Rossi");
             check(gen.Cell(rowIndex, 3 + 11).GetString() == "X" && gen.Cell(rowIndex, 3 + 12).GetString() == "M", "il 12 gennaio e' X e il 13 e' M, nelle colonne giuste");
             check(gen.Cell(rowIndex, 3).GetString() == "F" && gen.Cell(rowIndex, 3 + 5).GetString() == "F" && gen.Cell(rowIndex, 3 + 2).GetString() == "", "1 e 6 gennaio sono F (festivo); il sabato 3 e' vuoto ma grigio");

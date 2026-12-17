@@ -401,7 +401,7 @@ using (var scope = app.Services.CreateScope())
                     ""PercImpegno""      NUMERIC NOT NULL DEFAULT 100
                 );
             ");
-            // Ferie e permessi delle risorse: un giorno, un tipo (unico per risorsa e giorno); festivi aggiunti a quelli nazionali
+            // Gestione Presenze delle risorse: un giorno, un tipo (unico per risorsa e giorno); festivi aggiunti a quelli nazionali
             db.Database.ExecuteSqlRaw($@"
                 CREATE TABLE IF NOT EXISTS ""{sch}"".""TeamAbsences"" (
                     ""Id""           SERIAL PRIMARY KEY,

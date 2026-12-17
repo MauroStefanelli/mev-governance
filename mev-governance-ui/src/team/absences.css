@@ -1,4 +1,4 @@
-/* Ferie e permessi dentro «Gestione Team». */
+/* Gestione Presenze dentro «Gestione Team». */
 .abs-month:focus { outline: none; } .abs-month:target h3, .abs-month:focus-visible h3 { text-decoration: underline; }
 .abs-summary { margin-bottom: 26px; } .abs-sumtable { min-width: 0; } .abs-sumhead { min-width: 64px; padding: 0 !important; }
 .abs-monthlink { all: unset; box-sizing: border-box; display: block; width: 100%; min-height: 36px; line-height: 36px; padding: 0 8px; cursor: pointer; color: #fff; font-weight: 700; font-size: 12px; text-align: center; }

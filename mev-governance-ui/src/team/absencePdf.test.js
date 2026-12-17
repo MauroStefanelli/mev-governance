@@ -18,8 +18,8 @@ const data = { from: '2026-01-01', to: '2026-02-28', contract: '4490015980', kin
 const NOW = new Date(2026, 10, 18);
 
 describe('il modello del PDF', () => {
-  test('titolo e sottotitolo dicono contratto, periodo e data', () => { const m = pdfModel(data, { now: NOW }); expect(m.title).toBe('Ferie e permessi'); expect(m.subtitle).toBe('Contratto 4490015980 · Gennaio 2026 – Febbraio 2026 · Aggiornato al 18/11/2026'); });
-  test('il nome del file è quello dell’Excel, con estensione pdf', () => { expect(pdfModel(data, { now: NOW }).fileName).toBe('Ferie e permessi 202601-202602.pdf'); });
+  test('titolo e sottotitolo dicono contratto, periodo e data', () => { const m = pdfModel(data, { now: NOW }); expect(m.title).toBe('Gestione Presenze'); expect(m.subtitle).toBe('Contratto 4490015980 · Gennaio 2026 – Febbraio 2026 · Aggiornato al 18/11/2026'); });
+  test('il nome del file è quello dell’Excel, con estensione pdf', () => { expect(pdfModel(data, { now: NOW }).fileName).toBe('Gestione Presenze 202601-202602.pdf'); });
   test('senza contratto il sottotitolo non ha un buco', () => { expect(pdfModel({ ...data, contract: '' }, { now: NOW }).subtitle).toBe('Gennaio 2026 – Febbraio 2026 · Aggiornato al 18/11/2026'); });
   test('i festivi del mese e il riepilogo vengono dai dati, non ricalcolati', () => { const m = pdfModel(data, { now: NOW }); expect(m.months[0].holidays).toEqual(['1: Capodanno']); expect(m.months[1].holidays).toEqual([]); expect(m.summary.find(p => p.name === 'Anna Rossi').assenze).toBe(2.5); });
 });
@@ -64,7 +64,7 @@ describe('il PDF da condividere con il cliente non ha mai i costi', () => {
 
 describe('i giorni lavorati non sono assenze: nel PDF per il cliente non c\'è nessuna colonna «Lavorati»', () => {
   const worked = { ...data, months: data.months.map(m => ({ ...m, rows: m.rows.map(r => ({ ...r, totals: { ...r.totals, worked: 7.5 } })) })) };
-  test('il modello è identico con o senza i giorni lavorati e non li nomina', () => { expect(pdfModel(worked, { now: NOW })).toEqual(expect.objectContaining({ title: 'Ferie e permessi', fileName: pdfModel(data, { now: NOW }).fileName })); expect(JSON.stringify(pdfModel(worked, { now: NOW }).summary)).toBe(JSON.stringify(pdfModel(data, { now: NOW }).summary)); });
+  test('il modello è identico con o senza i giorni lavorati e non li nomina', () => { expect(pdfModel(worked, { now: NOW })).toEqual(expect.objectContaining({ title: 'Gestione Presenze', fileName: pdfModel(data, { now: NOW }).fileName })); expect(JSON.stringify(pdfModel(worked, { now: NOW }).summary)).toBe(JSON.stringify(pdfModel(data, { now: NOW }).summary)); });
   test('il PDF vero ha lo stesso numero di pagine e non contiene la parola «Lavorati»', async () => {
     const a = await buildAbsencesPdf(data, { now: NOW }); const b = await buildAbsencesPdf(worked, { now: NOW }); expect(b.doc.getNumberOfPages()).toBe(a.doc.getNumberOfPages()); expect(Buffer.from(b.doc.output('arraybuffer')).toString('latin1')).not.toContain('Lavorati');
   });

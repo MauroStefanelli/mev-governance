@@ -2,7 +2,7 @@ using MevGovernanceBackend.Models;
 
 namespace MevGovernanceBackend.Services;
 
-// Le giornate lavorate e il loro costo si calcolano SEMPRE dal calendario «Ferie e Permessi» del contratto: ogni X vale una giornata, ogni M o P mezza giornata,
+// Le giornate lavorate e il loro costo si calcolano SEMPRE dal calendario «Gestione Presenze» del contratto: ogni X vale una giornata, ogni M o P mezza giornata,
 // e ogni giornata costa il COR della risorsa. Niente e' salvato: se si aggiunge, toglie o cambia un giorno, o cambia il COR, il costo cambia da solo.
 // Le regole stanno qui, senza database, cosi' si provano da sole.
 public record WorkedMonth(int MemberId, string Month, decimal Days, decimal? Cost);

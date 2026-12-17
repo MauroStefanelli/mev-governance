@@ -25,7 +25,7 @@ describe('numeri e colori', () => {
   test('zero è un trattino (o 0), i mezzi giorni hanno la virgola', () => { expect(days(0)).toBe('–'); expect(days(0, { dash: false })).toBe('0'); expect(days(1.5)).toBe('1,5'); expect(days(2)).toBe('2'); expect(days(undefined)).toBe('–'); expect(days('0.5')).toBe('0,5'); });
   test('il testo è scuro sui colori chiari e chiaro sui colori scuri', () => { expect(textColorFor('FFE699')).toBe('#1f2937'); expect(textColorFor('92D050')).toBe('#1f2937'); expect(textColorFor('1F3864')).toBe('#ffffff'); expect(textColorFor(undefined)).toBe('#1f2937'); });
   test('il tipo si trova per codice, e un codice sconosciuto non esiste', () => { const kinds = [{ code: 'X', label: 'Giorno intero' }]; expect(kindOf(kinds, 'X').label).toBe('Giorno intero'); expect(kindOf(kinds, 'Z')).toBeNull(); expect(kindOf(undefined, 'X')).toBeNull(); });
-  test('il nome del file dice il periodo', () => { expect(fileStem('2026-01-01', '2026-03-31')).toBe('Ferie e permessi 202601-202603'); });
+  test('il nome del file dice il periodo', () => { expect(fileStem('2026-01-01', '2026-03-31')).toBe('Gestione Presenze 202601-202603'); });
   test('«oggi» si evidenzia solo nel mese corrente', () => { expect(todayIn({ year: 2026, month: 11 }, NOW)).toBe(18); expect(todayIn({ year: 2026, month: 10 }, NOW)).toBeNull(); expect(todayIn({ year: 2025, month: 11 }, NOW)).toBeNull(); });
   test('il giorno si scrive aaaa-mm-gg', () => { expect(isoDay(2026, 3, 5)).toBe('2026-03-05'); });
 });

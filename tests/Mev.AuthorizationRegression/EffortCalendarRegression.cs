@@ -8,7 +8,7 @@ using MevGovernanceBackend.Data;
 using MevGovernanceBackend.Models;
 using MevGovernanceBackend.Services;
 
-// Giorni di LAVORO nel calendario «Ferie e Permessi»: L (intero), LM (mattina), LP (pomeriggio). Le X, M e P sono ferie e permessi e non costano mai.
+// Giorni di LAVORO nel calendario «Gestione Presenze»: L (intero), LM (mattina), LP (pomeriggio). Le X, M e P sono ferie e permessi e non costano mai.
 // L'import del foglio «Costo Team» mette L e LM nei giorni lavorativi liberi; il costo e' sempre giornate di lavoro x COR; la conversione trasforma le X/M/P dell'import in L/LM/LP.
 public static class EffortCalendarRegression
 {

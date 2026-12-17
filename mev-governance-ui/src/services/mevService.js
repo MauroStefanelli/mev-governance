@@ -1828,7 +1828,7 @@ export const repairContractLinks = async (toContractId, { preview = false } = {}
   return body;
 };
 
-// ── Team · Ferie e permessi ──────────────────────────────────────────────────
+// ── Team · Gestione Presenze ──────────────────────────────────────────────────
 const absenceFail = async (response, fallback) => { const body = await response.json().catch(() => ({})); throw new Error(body.message || `${fallback} (${response.status})`); };
 export const getAbsences = async (from, to) => {
   const r = await fetchWithRefresh(`${API_BASE_URL}/api/team/absences?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, { headers: authHeaders() });
@@ -1862,7 +1862,7 @@ export const downloadAbsencesExcel = async (from, to) => {
   const r = await fetchWithRefresh(`${API_BASE_URL}/api/team/absences/export?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, { headers: authHeaders() });
   if (r.status === 401) throw new Error("401");
   if (!r.ok) await absenceFail(r, "Esportazione non riuscita");
-  saveBlob(await r.blob(), fileNameFrom(r, `Ferie e permessi ${from.slice(0, 7).replace("-", "")}-${to.slice(0, 7).replace("-", "")}.xlsx`));
+  saveBlob(await r.blob(), fileNameFrom(r, `Gestione Presenze ${from.slice(0, 7).replace("-", "")}-${to.slice(0, 7).replace("-", "")}.xlsx`));
 };
 
 // ── Team · accesso all'app per un membro (account + contratto in un passo) ───

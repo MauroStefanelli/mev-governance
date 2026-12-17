@@ -2,7 +2,7 @@ using ClosedXML.Excel;
 
 namespace MevGovernanceBackend.Services;
 
-/// <summary>L'Excel di ferie e permessi da condividere con il cliente: «Riepilogo» (una riga per risorsa, un mese per colonna) e un foglio per mese.</summary>
+/// <summary>L'Excel di Gestione Presenze da condividere con il cliente: «Riepilogo» (una riga per risorsa, un mese per colonna) e un foglio per mese.</summary>
 public static class AbsenceWorkbookExport
 {
     static readonly XLColor Header = XLColor.FromHtml("#1F3864"), Weekend = XLColor.FromHtml("#E7E6E6"), Holiday = XLColor.FromHtml("#FFC000"), Border = XLColor.FromHtml("#BFBFBF");
@@ -28,7 +28,7 @@ public static class AbsenceWorkbookExport
 
     static void Summary(IXLWorksheet sheet, IReadOnlyList<AbsenceMonth> months, DateTime generatedAt, string? contract, string? subject)
     {
-        Title(sheet, "Ferie e permessi · Riepilogo", contract, subject, generatedAt, months.Count + 3);
+        Title(sheet, "Gestione Presenze · Riepilogo", contract, subject, generatedAt, months.Count + 3);
         const int top = 4; sheet.Cell(top, 1).Value = "Ambito"; sheet.Cell(top, 2).Value = "Risorsa";
         for (var i = 0; i < months.Count; i++) sheet.Cell(top, 3 + i).Value = SheetName(months[i]);
         var totalColumn = 3 + months.Count; sheet.Cell(top, totalColumn).Value = "Totale giorni di assenza";
@@ -69,7 +69,7 @@ public static class AbsenceWorkbookExport
 
     static void MonthSheet(IXLWorksheet sheet, AbsenceMonth month, DateTime generatedAt, string? contract)
     {
-        Title(sheet, $"Ferie e permessi · {month.Label}", contract, $"{month.WorkingDays} giorni lavorativi", generatedAt, month.Days.Count + 6);
+        Title(sheet, $"Gestione Presenze · {month.Label}", contract, $"{month.WorkingDays} giorni lavorativi", generatedAt, month.Days.Count + 6);
         const int top = 4; const int firstDay = 3;
         sheet.Cell(top, 1).Value = "Ambito"; sheet.Cell(top, 2).Value = "Risorsa";
         foreach (var day in month.Days) { var column = firstDay + day.Day - 1; sheet.Cell(top, column).Value = day.Day; sheet.Cell(top + 1, column).Value = day.Weekday; }

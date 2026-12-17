@@ -372,10 +372,10 @@ export default function HomePage({
   };
 
   // Calcola le card visibili per questo utente
-  // Per chi non e' Admin o SuperAdmin la card del Team non e' l'anagrafica delle risorse ma solo «Ferie e Permessi»: stesso nome, stessa descrizione della pagina che apre.
+  // Per chi non e' Admin o SuperAdmin la card del Team non e' l'anagrafica delle risorse ma solo «Gestione Presenze»: stesso nome, stessa descrizione della pagina che apre.
   const isTeamAdmin = hasRole("Admin") || hasRole("SuperAdmin");
-  const cardTitle = card => (card.id === "team" && !isTeamAdmin ? "Ferie e Permessi" : card.label);
-  const cardText = card => (card.id === "team" && !isTeamAdmin ? "Il calendario di ferie e permessi del team: consulta tutti, modifica le tue." : card.description);
+  const cardTitle = card => (card.id === "team" && !isTeamAdmin ? "Gestione Presenze" : card.label);
+  const cardText = card => (card.id === "team" && !isTeamAdmin ? "Il calendario delle presenze del team: consulta tutti, modifica le tue." : card.description);
   const visibleCards = PAGE_DEFS.filter(p => {
     // ── Gate 1: appPerms (per ruolo) — SuperAdmin bypassa sempre ──
     if (!hasRole("SuperAdmin")) {
