@@ -227,6 +227,44 @@ public class TeamAbsencesController : BaseController
         return Ok(new { applied = true, rows = targets.Count, days = targets.Sum(a => AbsenceCalendar.Find(a.Kind)!.Weight), people, keptAsHoliday = manual });
     }
 
+    // ── Riempire con L tutti i giorni VUOTI del periodo ───────────────────────────────────────────────────────────────────────────────
+    // Per ogni risorsa in organico nel giorno (Data Ingresso <= giorno <= Data Uscita; date vuote = nessun limite) e per ogni giorno lavorativo senza NESSUN tipo (ne' ferie, ne' recuperi,
+    // ne' lavoro) si scrive «L». Non si tocca mai un giorno che ha gia' un tipo. Prima l'anteprima (giorni e costo, senza scrivere), poi la conferma.
+    // I giorni scritti sono «inseriti da una persona» (senza marchio «import»): un nuovo import «Costo Team» non li cancella ne' li sposta.
+    public record FillRequest(string? From, string? To, bool Apply);
+
+    [HttpPost("fill-work")]
+    [Authorize(Policy = "AdminOrSuper")]
+    public IActionResult FillWork([FromBody] FillRequest request)
+    {
+        var environment = GetAmbienteId();
+        if (request == null || !TryDay(request.From, out var from) || !TryDay(request.To, out var to)) return BadRequest(new { message = "Indica il periodo con From e To nel formato aaaa-mm-gg." });
+        if (to < from) return BadRequest(new { message = "La data di fine è prima di quella di inizio." });
+        if ((to.Year - from.Year) * 12 + to.Month - from.Month + 1 > MaxMonths) return BadRequest(new { message = $"Il periodo può avere al massimo {MaxMonths} mesi." });
+        var members = _db.TeamMembers.Where(t => t.AmbienteId == environment).OrderBy(t => t.Risorsa).ToList();
+        var holidays = AbsenceCalendar.Holidays(from, to, _db.TeamHolidays.Where(h => h.AmbienteId == environment && h.Day >= from && h.Day <= to).ToList());
+        var taken = _db.TeamAbsences.Where(a => a.AmbienteId == environment && a.Day >= from && a.Day <= to).Select(a => new { a.TeamMemberId, a.Day }).ToList().Select(a => (a.TeamMemberId, a.Day)).ToHashSet();
+        var toAdd = new List<TeamAbsence>(); var people = new List<object>(); decimal totalCost = 0; var withoutCor = new List<string>(); var outsideOrganico = 0;
+        foreach (var member in members)
+        {
+            var days = 0;
+            for (var day = from; day <= to; day = day.AddDays(1))
+            {
+                if (!AbsenceCalendar.IsWorkingDay(day, holidays) || taken.Contains((member.Id, day))) continue;
+                if ((member.DataIngresso != null && day < member.DataIngresso) || (member.DataUscita != null && day > member.DataUscita)) { outsideOrganico++; continue; }
+                days++; toAdd.Add(new TeamAbsence { AmbienteId = environment, TeamMemberId = member.Id, Day = day, Kind = "L", UpdatedBy = Who, UpdatedAt = DateTime.UtcNow });
+            }
+            if (days == 0) continue;
+            var cost = WorkedDays.Cost(days, member.Cor); if (cost != null) totalCost += cost.Value; else withoutCor.Add(member.Risorsa);
+            people.Add(new { memberId = member.Id, name = member.Risorsa, days, cost });
+        }
+        var result = new { applied = false, rows = toAdd.Count, cost = totalCost, people, withoutCor, outsideOrganico };
+        if (request.Apply != true || toAdd.Count == 0) return Ok(result);
+        using var tx = _db.Database.BeginTransaction();
+        _db.TeamAbsences.AddRange(toAdd); _db.SaveChanges(); tx.Commit();
+        return Ok(result with { applied = true });
+    }
+
     bool IsWorkable(int environment, DateOnly day) => AbsenceCalendar.IsWorkingDay(day, AbsenceCalendar.Holidays(day, day, _db.TeamHolidays.Where(h => h.AmbienteId == environment && h.Day == day).ToList()));
 
     void Apply(int environment, int memberId, DateOnly day, string? kind)

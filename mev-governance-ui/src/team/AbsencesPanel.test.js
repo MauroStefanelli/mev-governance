@@ -4,7 +4,7 @@ import '@testing-library/jest-dom';
 import AbsencesPanel from './AbsencesPanel';
 import * as service from '../services/mevService';
 
-jest.mock('../services/mevService', () => ({ convertImportedDays: jest.fn(), getAbsences: jest.fn(), setAbsenceDay: jest.fn(), setAbsenceRange: jest.fn(), addTeamHoliday: jest.fn(), deleteTeamHoliday: jest.fn(), downloadAbsencesExcel: jest.fn(), previewAbsenceImport: jest.fn(), applyAbsenceImport: jest.fn() }));
+jest.mock('../services/mevService', () => ({ fillWorkDays: jest.fn(), convertImportedDays: jest.fn(), getAbsences: jest.fn(), setAbsenceDay: jest.fn(), setAbsenceRange: jest.fn(), addTeamHoliday: jest.fn(), deleteTeamHoliday: jest.fn(), downloadAbsencesExcel: jest.fn(), previewAbsenceImport: jest.fn(), applyAbsenceImport: jest.fn() }));
 jest.mock('./absencePdf', () => ({ downloadAbsencesPdf: jest.fn(async () => ({})) }));
 import { downloadAbsencesPdf } from './absencePdf';
 
@@ -498,5 +498,46 @@ describe('X → L: da X, M e P dell\'import ai giorni di lavoro', () => {
   });
   test('un 401 avvisa l\'app (sessione scaduta)', async () => {
     const onUnauthorized = jest.fn(); service.convertImportedDays.mockRejectedValue(new Error('401')); render(<AbsencesPanel ambienteId={1} members={members} onUnauthorized={onUnauthorized} />); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'X → L' })); await waitFor(() => expect(onUnauthorized).toHaveBeenCalled());
+  });
+});
+
+describe('Riempi con L: i giorni vuoti del periodo diventano giorni di lavoro', () => {
+  const people = [{ memberId: 1, name: 'Anna Rossi', days: 17, cost: 1700 }, { memberId: 2, name: 'Luca Verdi', days: 10, cost: null }];
+  const info = { applied: false, rows: 27, cost: 1700, people, withoutCor: ['Luca Verdi'], outsideOrganico: 12 };
+  const open = async () => { mount(); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Riempi con L' })); return screen.findByRole('dialog', { name: 'Riempi i giorni vuoti con L' }); };
+  test('il pulsante c\'è solo per chi può modificare tutto', async () => {
+    mount(); await waitGrid(); expect(screen.getByRole('button', { name: 'Riempi con L' })).toBeInTheDocument(); cleanup(); canEdit = false; mount(); await waitGrid(); expect(screen.queryByRole('button', { name: 'Riempi con L' })).toBeNull();
+  });
+  test('si apre con l\'anteprima del periodo che si sta guardando, senza scrivere: righe, risorse, costo', async () => {
+    service.fillWorkDays.mockResolvedValue(info); const dialog = await open(); await within(dialog).findByText(/giorni diventano L/);
+    expect(service.fillWorkDays).toHaveBeenCalledTimes(1); const [from, to, apply] = service.fillWorkDays.mock.calls[0]; const [shownFrom, shownTo] = service.getAbsences.mock.calls.at(-1); expect([from, to]).toEqual([shownFrom, shownTo]); expect(from < to).toBe(true); expect(apply).toBe(false);
+    expect(dialog).toHaveTextContent('27 giorni diventano L, per 2 risorse'); expect(dialog.querySelector('p[role="status"]')).toHaveTextContent(/Costo: 1\.700,00/); expect(dialog).toHaveTextContent('Senza COR (nessun costo calcolato): Luca Verdi'); expect(dialog).toHaveTextContent('12 giorni restano vuoti perché la risorsa non era ancora in organico o era già uscita');
+    const rows = [...dialog.querySelectorAll('tbody tr')].map(r => [...r.querySelectorAll('th,td')].map(c => c.textContent)); expect(rows[0].slice(0, 2)).toEqual(['Anna Rossi', '17']); expect(rows[1]).toEqual(['Luca Verdi', '10', 'n.d.']);
+  });
+  test('la data del periodo è scritta in italiano (gg/mm/aaaa)', async () => {
+    service.fillWorkDays.mockResolvedValue(info); const dialog = await open(); expect(dialog).toHaveTextContent(/Periodo: \d{2}\/\d{2}\/\d{4} → \d{2}\/\d{2}\/\d{4}/);
+  });
+  test('«Inserisci» applica con la stessa data, ricarica il calendario e dice il risultato', async () => {
+    service.fillWorkDays.mockResolvedValueOnce(info).mockResolvedValueOnce({ ...info, applied: true }); const dialog = await open(); const button = await within(dialog).findByRole('button', { name: 'Inserisci 27 giorni L' }); const before = service.getAbsences.mock.calls.length; fireEvent.click(button);
+    expect(await within(dialog).findByText(/Fatto: 27 giorni segnati come L/)).toBeInTheDocument(); expect(service.fillWorkDays.mock.calls[1].slice(0, 2)).toEqual(service.fillWorkDays.mock.calls[0].slice(0, 2)); expect(service.fillWorkDays.mock.calls[1][2]).toBe(true);
+    await waitFor(() => expect(service.getAbsences.mock.calls.length).toBeGreaterThan(before)); expect(within(dialog).queryByRole('button', { name: /Inserisci/ })).toBeNull();
+  });
+  test('«Annulla» chiude senza scrivere', async () => {
+    service.fillWorkDays.mockResolvedValue(info); const dialog = await open(); await within(dialog).findByText(/giorni diventano L/); fireEvent.click(within(dialog).getByRole('button', { name: 'Annulla' })); expect(screen.queryByRole('dialog', { name: 'Riempi i giorni vuoti con L' })).toBeNull(); expect(service.fillWorkDays.mock.calls.some(c => c[2] === true)).toBe(false);
+  });
+  test('senza giorni vuoti lo dice e non offre il pulsante', async () => {
+    service.fillWorkDays.mockResolvedValue({ applied: false, rows: 0, cost: 0, people: [], withoutCor: [], outsideOrganico: 0 }); const dialog = await open(); expect(await within(dialog).findByText(/Non c'è niente da riempire/)).toBeInTheDocument(); expect(within(dialog).queryByRole('button', { name: /Inserisci/ })).toBeNull();
+  });
+  test('un errore è mostrato e non si scrive niente; un errore in scrittura lascia riprovare', async () => {
+    service.fillWorkDays.mockRejectedValueOnce(new Error('Non hai il permesso')); let dialog = await open(); expect(await within(dialog).findByRole('alert')).toHaveTextContent('Non hai il permesso'); expect(within(dialog).queryByRole('button', { name: /Inserisci/ })).toBeNull(); cleanup();
+    let fail = true; service.fillWorkDays.mockImplementation(async (a, b, apply) => { if (!apply) return info; if (fail) { fail = false; throw new Error('Errore di rete'); } return { ...info, applied: true }; });
+    dialog = await open(); fireEvent.click(await within(dialog).findByRole('button', { name: 'Inserisci 27 giorni L' })); expect(await within(dialog).findByRole('alert')).toHaveTextContent('Errore di rete'); fireEvent.click(within(dialog).getByRole('button', { name: 'Inserisci 27 giorni L' })); expect(await within(dialog).findByText(/Fatto:/)).toBeInTheDocument();
+  });
+  test('mentre scrive il pulsante è spento: un solo inserimento anche con due clic', async () => {
+    let release; service.fillWorkDays.mockImplementation((a, b, apply) => (apply ? new Promise(resolve => { release = () => resolve({ ...info, applied: true }); }) : Promise.resolve(info))); const dialog = await open(); fireEvent.click(await within(dialog).findByRole('button', { name: 'Inserisci 27 giorni L' }));
+    const busy = within(dialog).getByRole('button', { name: 'Inserisco…' }); expect(busy).toBeDisabled(); expect(within(dialog).getByRole('button', { name: 'Annulla' })).toBeDisabled(); fireEvent.click(busy); expect(service.fillWorkDays.mock.calls.filter(c => c[2] === true)).toHaveLength(1); release(); expect(await within(dialog).findByText(/Fatto:/)).toBeInTheDocument();
+  });
+  test('un 401 avvisa l\'app', async () => {
+    const onUnauthorized = jest.fn(); service.fillWorkDays.mockRejectedValue(new Error('401')); render(<AbsencesPanel ambienteId={1} members={members} onUnauthorized={onUnauthorized} />); await waitGrid(); fireEvent.click(screen.getByRole('button', { name: 'Riempi con L' })); await waitFor(() => expect(onUnauthorized).toHaveBeenCalled());
   });
 });

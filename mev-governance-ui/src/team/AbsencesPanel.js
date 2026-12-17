@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { getAbsences, setAbsenceDay, setAbsenceRange, addTeamHoliday, deleteTeamHoliday, downloadAbsencesExcel, convertImportedDays } from '../services/mevService';
+import { getAbsences, setAbsenceDay, setAbsenceRange, addTeamHoliday, deleteTeamHoliday, downloadAbsencesExcel, convertImportedDays, fillWorkDays } from '../services/mevService';
 import { hasCosts, costOf, areasOf, monthsForAreas, validAreas, costOverview, PRESETS, MAX_MONTHS, MONTHS_IT, summarize, canEditRow, hasEditableRows, MY_LINK_NOTE, mineMemberId, groupRows, addMonths, monthsBetween, normalizePeriod, periodDates, currentMonth, days, kindOf, textColorFor, todayIn, isoDay } from './absenceModel';
 import AbsenceImportDialog from './AbsenceImportDialog';
 import ColumnFilter from './ColumnFilter';
@@ -135,6 +135,33 @@ function ConvertDialog({ onClose, onDone, onUnauthorized }) {
           <p className="abs-muted">Da quel momento questi giorni contano come lavoro: escono da «Ferie e perm.» e da «Disponibili», entrano in «Lavorati» e nel costo. Si può rifare quando vuoi: i giorni già convertiti non si toccano.</p></>)}
       {done && <p role="status" className="abs-ok">Fatto: {done.rows} giorni convertiti in giorni di lavoro ({num(done.days)} giornate).</p>}
       <div className="abs-actions"><button type="button" className="abs-btn" onClick={onClose} disabled={busy}>{done ? 'Chiudi' : 'Annulla'}</button>{info && info.rows > 0 && !done && <button type="button" className="abs-btn abs-primary" onClick={apply} disabled={busy}>{busy ? 'Converto…' : `Converti ${info.rows} giorni`}</button>}</div>
+    </div>
+  </div>;
+}
+
+// Tutti i giorni VUOTI del periodo che si sta guardando diventano L (lavoro): solo giorni lavorativi, solo per chi e' in organico quel giorno, mai sopra un giorno che ha gia' un tipo.
+// Prima l'anteprima (giorni e costo, senza scrivere), poi la conferma.
+const it = iso => iso.split('-').reverse().join('/');
+function FillDialog({ from, to, label, onClose, onDone, onUnauthorized }) {
+  const [info, setInfo] = useState(null); const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [done, setDone] = useState(null);
+  useEffect(() => { let live = true; fillWorkDays(from, to, false).then(r => { if (live) setInfo(r); }).catch(e => { if (!live) return; if (e.message === '401') onUnauthorized?.(); else setError(e.message || 'Non riesco a controllare i giorni.'); }); return () => { live = false; }; }, []); // eslint-disable-line
+  const apply = async () => { setBusy(true); setError(''); try { const r = await fillWorkDays(from, to, true); setDone(r); await onDone?.(); } catch (e) { if (e.message === '401') onUnauthorized?.(); else setError(e.message || 'Inserimento non riuscito.'); } finally { setBusy(false); } };
+  const num = n => new Intl.NumberFormat('it-IT', { maximumFractionDigits: 2 }).format(Number(n) || 0);
+  const result = done || info;
+  return <div className="abs-modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget && !busy) onClose(); }}>
+    <div className="abs-modal" role="dialog" aria-modal="true" aria-labelledby="abs-fill-title">
+      <h3 id="abs-fill-title">Riempi i giorni vuoti con L</h3>
+      <p>Periodo: <b>{label}</b>. Ogni giorno lavorativo senza nessun tipo diventa <b>L</b> (lavoro), per ogni risorsa in organico quel giorno (tra Data Ingresso e Data Uscita). I giorni che hanno già un tipo (ferie, recuperi, lavoro) non cambiano; sabati, domeniche e festività restano vuoti.</p>
+      {!info && !error && <p role="status" className="abs-muted">Controllo i giorni…</p>}
+      {error && <p role="alert" className="abs-error">{error}</p>}
+      {result && result.rows === 0 && <p role="status" className="abs-ok">Non c&apos;è niente da riempire: in questo periodo non ci sono giorni vuoti.</p>}
+      {result && result.rows > 0 && !done && <p role="status"><b>{num(result.rows)}</b> giorni diventano L, per <b>{result.people.length}</b> risorse. Costo: <b>{euro.format(result.cost)}</b>.</p>}
+      {result && result.rows > 0 && result.withoutCor.length > 0 && <p className="abs-muted">Senza COR (nessun costo calcolato): {result.withoutCor.join(', ')}.</p>}
+      {result && result.rows > 0 && result.outsideOrganico > 0 && <p className="abs-muted">{num(result.outsideOrganico)} giorni restano vuoti perché la risorsa non era ancora in organico o era già uscita.</p>}
+      {result && result.rows > 0 && !done && <div className="abs-scroll"><table className="abs-grid abs-sumtable" aria-label="Giorni che diventano L"><thead><tr><th scope="col" className="abs-name">Risorsa</th><th scope="col">Giorni L</th><th scope="col">Costo</th></tr></thead>
+        <tbody>{result.people.map(p => <tr key={p.memberId}><th scope="row" className="abs-name" title={p.name}>{p.name}</th><td className="abs-t">{num(p.days)}</td><td className="abs-t is-strong">{p.cost == null ? 'n.d.' : euro.format(p.cost)}</td></tr>)}</tbody></table></div>}
+      {done && done.rows > 0 && <p role="status" className="abs-ok">Fatto: {num(done.rows)} giorni segnati come L. Il costo si è aggiornato.</p>}
+      <div className="abs-actions"><button type="button" className="abs-btn" onClick={onClose} disabled={busy}>{done ? 'Chiudi' : 'Annulla'}</button>{info && info.rows > 0 && !done && <button type="button" className="abs-btn abs-primary" onClick={apply} disabled={busy}>{busy ? 'Inserisco…' : `Inserisci ${num(info.rows)} giorni L`}</button>}</div>
     </div>
   </div>;
 }
@@ -275,6 +302,7 @@ export default function AbsencesPanel({ ambienteId, members, onUnauthorized }) {
       <div className="abs-tools">
         {canPaint && <button type="button" className="abs-btn" onClick={() => setDialog('range')} disabled={!peopleForRange.length}>＋ Inserisci un periodo</button>}
         {canEdit && <button type="button" className="abs-btn" onClick={() => setDialog('import')}>⬆ Importa dal file Ferie</button>}
+        {canEdit && <button type="button" className="abs-btn" onClick={() => setDialog('fill')} title="Mette L (lavoro) su tutti i giorni lavorativi vuoti del periodo che stai guardando">Riempi con L</button>}
         {canEdit && <button type="button" className="abs-btn" onClick={() => setDialog('convert')} title="Trasforma le X, M e P messe dall'import «Costo Team» in giorni di lavoro (L, LM, LP)">X → L</button>}
         <button type="button" className="abs-btn" onClick={() => setDialog('holidays')}>Festività</button>
         <button type="button" className="abs-btn abs-export" onClick={exportExcel} disabled={!!busy || !data}>{busy === 'excel' ? 'Preparo…' : '⬇ Excel'}</button>
@@ -305,6 +333,7 @@ export default function AbsencesPanel({ ambienteId, members, onUnauthorized }) {
 
     {dialog === 'range' && data && <RangeDialog data={data} members={peopleForRange} busy={busy === 'range'} onClose={() => setDialog(null)} onApply={applyRange} />}
     {dialog === 'holidays' && data && <HolidaysDialog data={data} onClose={() => setDialog(null)} onAdd={async (day, name) => { await addTeamHoliday(day, name); await load(true); }} onDelete={async id => { await guard(async () => { await deleteTeamHoliday(id); await load(true); }); }} />}
+    {dialog === 'fill' && data && <FillDialog from={dates.from} to={dates.to} label={`${it(dates.from)} → ${it(dates.to)}`} onClose={() => setDialog(null)} onDone={async () => { await load(true); }} onUnauthorized={onUnauthorized} />}
     {dialog === 'convert' && data && <ConvertDialog onClose={() => setDialog(null)} onDone={async () => { await load(true); }} onUnauthorized={onUnauthorized} />}
     {dialog === 'import' && data && <AbsenceImportDialog members={members || []} onClose={() => setDialog(null)} onDone={async () => { await load(true); }} onUnauthorized={onUnauthorized} />}
   </div>;

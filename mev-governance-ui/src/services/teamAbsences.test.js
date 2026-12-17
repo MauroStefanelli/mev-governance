@@ -1,4 +1,4 @@
-import { convertImportedDays, getAbsences, setAbsenceDay, setAbsenceRange, addTeamHoliday, deleteTeamHoliday, previewAbsenceImport, applyAbsenceImport, downloadAbsencesExcel } from './mevService';
+import { fillWorkDays, convertImportedDays, getAbsences, setAbsenceDay, setAbsenceRange, addTeamHoliday, deleteTeamHoliday, previewAbsenceImport, applyAbsenceImport, downloadAbsencesExcel } from './mevService';
 
 const ok = (body, extra = {}) => ({ status: 200, ok: true, json: async () => body, headers: { get: () => null }, ...extra });
 const fail = (status, body) => ({ status, ok: false, json: async () => body, headers: { get: () => null } });
@@ -14,6 +14,11 @@ test('la conversione: il messaggio del server arriva così com\'è (e senza mess
   global.fetch.mockResolvedValueOnce(fail(403, { message: 'Solo Admin' })); await expect(convertImportedDays(true)).rejects.toThrow('Solo Admin'); global.fetch.mockResolvedValueOnce(fail(500, {})); await expect(convertImportedDays(true)).rejects.toThrow(/Conversione non riuscita \(500\)/);
 });
 
+test('«Riempi con L» usa la rotta giusta: periodo e conferma (apply) nel corpo, senza conferma solo anteprima', async () => {
+  global.fetch.mockResolvedValue(ok({ applied: false, rows: 0 })); await fillWorkDays('2026-01-01', '2026-03-31'); let [url, options] = lastCall(); expect(url).toMatch(/\/api\/team\/absences\/fill-work$/); expect(options.method).toBe('POST'); expect(JSON.parse(options.body)).toEqual({ from: '2026-01-01', to: '2026-03-31', apply: false }); expect(options.headers.Authorization).toContain('TOKEN');
+  await fillWorkDays('2026-01-01', '2026-03-31', true); [, options] = lastCall(); expect(JSON.parse(options.body)).toEqual({ from: '2026-01-01', to: '2026-03-31', apply: true });
+  global.fetch.mockResolvedValueOnce(fail(403, { message: 'Solo Admin' })); await expect(fillWorkDays('a', 'b', true)).rejects.toThrow('Solo Admin'); global.fetch.mockResolvedValueOnce(fail(500, {})); await expect(fillWorkDays('a', 'b', true)).rejects.toThrow(/Inserimento dei giorni di lavoro non riuscito \(500\)/);
+});
 test('legge il periodo dalla rotta giusta, con le date codificate', async () => {
   await getAbsences('2026-01-01', '2026-03-31'); const [url, options] = lastCall(); expect(url).toMatch(/\/api\/team\/absences\?from=2026-01-01&to=2026-03-31$/); expect(options.headers.Authorization).toBe('Bearer TOKEN');
 });
@@ -35,7 +40,7 @@ test('il messaggio del server arriva all’utente così com’è, e senza messag
 test('un 401 (sessione scaduta, senza rinnovo possibile) diventa «401» per l’app, su lettura, scrittura e export', async () => {
   jest.useFakeTimers(); localStorage.removeItem('refreshToken');        // senza refresh token il rinnovo fallisce subito
   try {
-    for (const call of [() => getAbsences('2026-01-01', '2026-01-31'), () => setAbsenceRange(1, 'a', 'b', 'X'), () => downloadAbsencesExcel('2026-01-01', '2026-01-31'), () => previewAbsenceImport(new File(['x'], 'f.xlsx')), () => convertImportedDays(true)]) {
+    for (const call of [() => getAbsences('2026-01-01', '2026-01-31'), () => setAbsenceRange(1, 'a', 'b', 'X'), () => downloadAbsencesExcel('2026-01-01', '2026-01-31'), () => previewAbsenceImport(new File(['x'], 'f.xlsx')), () => convertImportedDays(true), () => fillWorkDays('2026-01-01', '2026-03-31', true)]) {
       global.fetch.mockResolvedValue(fail(401, {})); let settled = false; const pending = expect(call()).rejects.toThrow('401').then(() => { settled = true; }); for (let i = 0; i < 20 && !settled; i++) { await Promise.resolve(); jest.advanceTimersByTime(10000); await Promise.resolve(); } await pending;
     }
   } finally { jest.useRealTimers(); }

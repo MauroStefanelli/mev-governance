@@ -175,6 +175,42 @@ public static class EffortCalendarRegression
         check(typeof(TeamAbsencesController).GetMethod("ConvertImported")!.GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute), true).Length > 0, "la conversione e' riservata ad Admin e SuperAdmin (policy sul metodo)");
         check(J(Abs("Admin", env.Id).ConvertImported(new TeamAbsencesController.ConvertRequest(false))).GetProperty("rows").GetInt32() >= 1, "ogni contratto vede solo le sue X: quello di Anna ha la sua X dell'import");
 
+        // ---- riempire con L tutti i giorni vuoti ----
+        var fillEnv = new Ambiente { CodiceContratto = "EFC-FILL", IsActive = true }; db.Ambienti.Add(fillEnv); db.SaveChanges();
+        TeamMember Person(string name, decimal? cor, DateOnly? from = null, DateOnly? to = null) { var m = new TeamMember { AmbienteId = fillEnv.Id, Risorsa = name, Email = name.Replace(" ", "") + "@x.it", Cor = cor, DataIngresso = from, DataUscita = to }; db.TeamMembers.Add(m); db.SaveChanges(); return m; }
+        var fa = Person("Fill Piena", 100m); var fb = Person("Fill Entrata", 200m, D(2026, 3, 16)); var fc = Person("Fill Uscita", 300m, null, D(2026, 3, 13)); var fd = Person("Fill SenzaCor", null);
+        void Put(TeamMember m, int day, string kind, string? source = null) => db.TeamAbsences.Add(new TeamAbsence { AmbienteId = fillEnv.Id, TeamMemberId = m.Id, Day = D(2026, 3, day), Kind = kind, Source = source });
+        Put(fa, 2, "X"); Put(fa, 3, "RF"); Put(fa, 4, "L", "import"); Put(fa, 5, "LM"); Put(fa, 7, "X"); db.SaveChanges();          // il 7 e' un sabato: non e' un giorno lavorativo
+        db.TeamHolidays.Add(new TeamHoliday { AmbienteId = fillEnv.Id, Day = D(2026, 3, 20), Name = "Festa locale" }); db.SaveChanges();
+        var fillAdmin = Abs("Admin", fillEnv.Id);
+        var fillBefore = db.TeamAbsences.AsNoTracking().Count(a => a.AmbienteId == fillEnv.Id);
+        var fpreview = J(fillAdmin.FillWork(new TeamAbsencesController.FillRequest("2026-03-01", "2026-03-31", false)));
+        // marzo 2026: 22 giorni lavorativi, meno il 20 (festa locale) = 21
+        check(!fpreview.GetProperty("applied").GetBoolean() && db.TeamAbsences.AsNoTracking().Count(a => a.AmbienteId == fillEnv.Id) == fillBefore, "l'anteprima non scrive niente");
+        int FillDays(TeamMember m) { var e = fpreview.GetProperty("people").EnumerateArray().FirstOrDefault(x => x.GetProperty("memberId").GetInt32() == m.Id); return e.ValueKind == JsonValueKind.Undefined ? 0 : (int)e.GetProperty("days").GetDecimal(); }
+        check(FillDays(fa) == 21 - 4, "Fill Piena: 21 giorni lavorativi meno i 4 che hanno gia' un tipo (X, RF, L, LM) = 17; il sabato con la X non conta");
+        check(FillDays(fb) == 11 && FillDays(fc) == 10, "chi entra il 16 ha 11 giorni (16-31 senza il 20), chi esce il 13 ne ha 10 (1-13)");
+        check(FillDays(fd) == 21 && fpreview.GetProperty("withoutCor").EnumerateArray().Select(x => x.GetString()).SequenceEqual(new[] { "Fill SenzaCor" }), "senza COR i giorni ci sono ma il costo no, e l'anteprima lo segnala");
+        check(fpreview.GetProperty("cost").GetDecimal() == 17 * 100m + 11 * 200m + 10 * 300m && fpreview.GetProperty("rows").GetInt32() == 17 + 11 + 10 + 21, "costo totale = giorni x COR di chi ce l'ha; righe = somma dei giorni");
+        check(fpreview.GetProperty("outsideOrganico").GetInt32() > 0, "dice anche quanti giorni salta perche' fuori dall'organico");
+        var fdone = J(fillAdmin.FillWork(new TeamAbsencesController.FillRequest("2026-03-01", "2026-03-31", true)));
+        check(fdone.GetProperty("applied").GetBoolean() && db.TeamAbsences.AsNoTracking().Count(a => a.AmbienteId == fillEnv.Id) == fillBefore + 17 + 11 + 10 + 21, "applicata: scritte tutte le righe dell'anteprima");
+        var faCal = Cal(fa.Id, 2026, 3);
+        check(faCal.Single(a => a.Day == D(2026, 3, 2)).Kind == "X" && faCal.Single(a => a.Day == D(2026, 3, 3)).Kind == "RF" && faCal.Single(a => a.Day == D(2026, 3, 4)).Source == "import" && faCal.Single(a => a.Day == D(2026, 3, 5)).Kind == "LM", "i giorni che avevano gia' un tipo non cambiano (nemmeno quelli dell'import)");
+        check(faCal.Single(a => a.Day == D(2026, 3, 9)).Kind == "L" && faCal.Single(a => a.Day == D(2026, 3, 9)).Source == null, "i giorni vuoti sono L, inseriti da una persona (senza marchio «import»)");
+        check(!faCal.Any(a => a.Day == D(2026, 3, 14) || a.Day == D(2026, 3, 15) || a.Day == D(2026, 3, 20)) && faCal.Single(a => a.Day == D(2026, 3, 7)).Kind == "X", "sabati, domeniche e la festa locale restano vuoti");
+        check(!Cal(fb.Id, 2026, 3).Any(a => a.Day < D(2026, 3, 16)) && !Cal(fc.Id, 2026, 3).Any(a => a.Day > D(2026, 3, 13)), "nessun giorno prima dell'ingresso o dopo l'uscita");
+        var fillCost = CostRow(Costs("Admin", fillEnv.Id), fa.Id, "2026-03")!.Value; check(fillCost.GetProperty("days").GetDecimal() == 18.5m && fillCost.GetProperty("cost").GetDecimal() == 1850m, "il costo segue le L: 17 nuove + la L e la LM che c'erano gia' = 18,5 giornate x 100");
+        var fagain = J(fillAdmin.FillWork(new TeamAbsencesController.FillRequest("2026-03-01", "2026-03-31", true)));
+        check(fagain.GetProperty("rows").GetInt32() == 0 && !fagain.GetProperty("applied").GetBoolean() && db.TeamAbsences.AsNoTracking().Count(a => a.AmbienteId == fillEnv.Id) == fillBefore + 59, "rifarlo non cambia niente: non ci sono piu' giorni vuoti");
+        var beforeImport = Cal(fa.Id, 2026, 3).Select(x => (x.Day, x.Kind)).ToList();
+        Team("Admin", fillEnv.Id).ImportCost(new TeamController.CostImportRequest(new List<CostRow> { Row("Fill Piena", "FillPiena@x.it", 100m, ("2026-03-01", 4m)) }));
+        check(Cal(fa.Id, 2026, 3).Select(x => (x.Day, x.Kind)).SequenceEqual(beforeImport) && Cal(fa.Id, 2026, 3).Count(x => x.Source == "import") == 1, "un import «Costo Team» dopo il riempimento non cancella ne' sposta le L scritte (l'unico giorno «import» e' quello di prima)");
+        check(J(fillAdmin.FillWork(new TeamAbsencesController.FillRequest("2026-03-01", "2026-03-31", false))).GetProperty("rows").GetInt32() == 0, "e dopo l'import non ci sono comunque giorni vuoti da riempire");
+        foreach (var bad in new[] { new TeamAbsencesController.FillRequest(null, "2026-03-31", true), new TeamAbsencesController.FillRequest("2026-03-31", "2026-03-01", true), new TeamAbsencesController.FillRequest("2024-01-01", "2026-12-31", true), new TeamAbsencesController.FillRequest("ieri", "oggi", true) }) check(fillAdmin.FillWork(bad) is BadRequestObjectResult, "periodo non valido, rovesciato, oltre 24 mesi o non una data: 400, niente scritto");
+        check(typeof(TeamAbsencesController).GetMethod("FillWork")!.GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute), true).Length > 0, "e' riservato ad Admin e SuperAdmin (policy sul metodo)");
+        check(J(Abs("Admin", env.Id).FillWork(new TeamAbsencesController.FillRequest("2026-03-01", "2026-03-31", false))).GetProperty("people").EnumerateArray().All(x => x.GetProperty("memberId").GetInt32() != fa.Id), "un altro contratto non vede ne' riempie le risorse di questo");
+
         // ---- i costi: solo per Admin e SuperAdmin ----
         check(JsonDocument.Parse(JsonSerializer.Serialize(((OkObjectResult)Abs("SuperAdmin", handEnv.Id).Get("2026-03-01", "2026-03-31")).Value, new JsonSerializerOptions(JsonSerializerDefaults.Web))).RootElement.GetProperty("costs").ValueKind == JsonValueKind.Object, "anche il SuperAdmin riceve i costi");
         foreach (var role in new[] { "Editor", "Developer", "Bid Manager", "Client" })
