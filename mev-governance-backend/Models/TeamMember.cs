@@ -45,6 +45,11 @@ public class TeamMember
         set => ExtraJson = value == null ? null : JsonSerializer.Serialize(value);
     }
 
+    /// <summary>Il nome con cui la matricola aziendale (PERN) si salva in «Dati dettaglio Risorsa». NON e' il «Corp ID» (il codice di accesso, per esempio MSTEFANE): sono due cose diverse.</summary>
+    public const string PernKey = "Matricola (PERN)";
+    /// <summary>La matricola scritta nei dati di dettaglio della risorsa, se c'e'.</summary>
+    public string? Pern => Extra != null && Extra.TryGetValue(PernKey, out var v) && !string.IsNullOrWhiteSpace(v) ? v.Trim() : null;
+
     // Pulisce l'elenco che arriva dall'esterno: niente intestazioni vuote o ripetute, lunghezze e numero limitati (non si salva un file qualunque). I valori vuoti restano: la colonna c'e' e si puo' compilare.
     public const int MaxExtraColumns = 150, MaxExtraKey = 80, MaxExtraValue = 500;
     public static Dictionary<string, string>? CleanExtra(IDictionary<string, string?>? source)

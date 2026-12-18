@@ -33,6 +33,9 @@ describe('le schede dicono quello che il codice legge davvero', () => {
     expect(read('team/staffImport.js')).toMatch(/dateCol/); expect(read('team/staffImport.js')).toMatch(/\.8/);
     expect(read('team/StaffDirectoryDialog.js')).toContain('.xlsm,.xlsx,.xls');
     expect(read('backend/Services/StaffDirectory.cs')).toMatch(/MaxPeople\s*=\s*30000/); expect(read('backend/Services/StaffDirectory.cs')).toMatch(/DefaultCorFactor\s*=\s*1\.5625m/);
+    // il Corp ID (codice di accesso) non e' nel file BCS e non si scrive: la matricola (PERN) va in «Dati dettaglio Risorsa»
+    expect(read('pages/TeamPage.js')).toContain('PERN_KEY = "Matricola (PERN)"'); { const server = /PernKey\s*=\s*"([^"]+)"/.exec(read('backend/Models/TeamMember.cs'))?.[1]; const client = /PERN_KEY\s*=\s*"([^"]+)"/.exec(read('pages/TeamPage.js'))?.[1]; expect(server).toBeTruthy(); expect(client).toBe(server); expect(read('backend/Services/StaffDirectory.cs')).toContain('member.Pern'); } expect(read('pages/TeamPage.js')).not.toMatch(/corpId: f\.corpId\?\.trim\(\) \? f\.corpId : String\(p\.pern\)/);
+    expect(IMPORT_GUIDES.bcs.notes.join(' ')).toContain('Corp ID'); expect(IMPORT_GUIDES.bcs.notes.join(' ')).toContain('Matricola (PERN)'.replace('Matricola (PERN)', 'PERN'));
     const g = IMPORT_GUIDES.bcs; expect(g.format).toContain('.xlsm'); expect(g.format).toContain('30.000'); expect(g.sheet).toContain('Anagrafiche'); expect(g.sheet).toContain('Setup'); expect(g.values.join(' ')).toContain('1,5625');
     // la regola «un COR scritto a mano non si propone» e «il caricamento sostituisce l'elenco» sono nel codice
     expect(read('backend/Services/StaffDirectory.cs')).toMatch(/IsDerivedCor/); expect(read('backend/Controllers/StaffDirectoryController.cs')).toMatch(/StaffEntries\.RemoveRange\(_db\.StaffEntries\.Where\(e => e\.AmbienteId == environment\)\)/); expect(read('backend/Controllers/StaffDirectoryController.cs')).toContain('AdminOrSuper');

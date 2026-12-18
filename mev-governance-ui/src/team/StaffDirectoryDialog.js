@@ -108,7 +108,7 @@ export default function StaffDirectoryDialog({ onClose, onChanged, onUnauthorize
                 <td><label className="sd-check"><input type="checkbox" checked={!!picked[`${d.memberId}|${c.field}`]} onChange={() => toggle(`${d.memberId}|${c.field}`)} aria-label={`${d.name}: ${c.label}`} /><span>{c.label}</span></label></td><td className="sd-old">{shown(c, 'old')}</td><td className="sd-new">{shown(c, 'new')}</td></tr>))}
             </tbody></table></div>
             <div className="sd-actions"><span className="sd-muted" aria-live="polite">{count} {count === 1 ? 'modifica scelta' : 'modifiche scelte'}</span><button type="button" className="sd-btn sd-primary" onClick={apply} disabled={!!busy || count === 0}>{busy === 'apply' ? 'Aggiorno…' : `Aggiorna ${chosen.length} ${chosen.length === 1 ? 'risorsa' : 'risorse'}`}</button></div></>}
-          {(changes.ambiguous?.length > 0) && <p className="sd-warn">Hanno un nome che corrisponde a più persone e non le tocco: {changes.ambiguous.slice(0, 8).join(', ')}{changes.ambiguous.length > 8 ? '…' : ''}. Scegli la persona giusta dalla scheda della risorsa (o scrivi la matricola nel «Corp ID»).</p>}
+          {(changes.ambiguous?.length > 0) && <p className="sd-warn">Hanno un nome che corrisponde a più persone e non le tocco: {changes.ambiguous.slice(0, 8).join(', ')}{changes.ambiguous.length > 8 ? '…' : ''}. Scegli la persona giusta dalla scheda della risorsa: la sua matricola si salva in «Dati dettaglio Risorsa».</p>}
           {(changes.notFound?.length > 0 && list.length > 0) && <p className="sd-muted">{changes.notFound.length} risorse non sono nell&apos;anagrafica e restano come sono.</p>}
         </section>}
         {result && <p role="status" className="sd-ok">{result}</p>}

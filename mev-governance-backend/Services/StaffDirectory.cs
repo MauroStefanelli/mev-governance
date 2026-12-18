@@ -123,8 +123,8 @@ public static class StaffDirectory
                 if (!byKey.TryGetValue(key, out var byName)) { notFound.Add(member.Risorsa); continue; }
                 if (byName.Count > 1)
                 {
-                    // piu' persone con lo stesso nome: la matricola scritta nel Team (Corp ID) puo' sciogliere il dubbio
-                    var pern = (member.CorpId ?? "").Trim(); var picked = pern.Length == 0 ? null : byName.FirstOrDefault(e => string.Equals(e.Pern, pern, StringComparison.OrdinalIgnoreCase));
+                    // piu' persone con lo stesso nome: la matricola (PERN) scritta nei dati di dettaglio della risorsa puo' sciogliere il dubbio. Il Corp ID e' un'altra cosa (il codice di accesso) e non c'entra.
+                    var pern = member.Pern ?? ""; var picked = pern.Length == 0 ? null : byName.FirstOrDefault(e => string.Equals(e.Pern, pern, StringComparison.OrdinalIgnoreCase));
                     if (picked == null) { ambiguous.Add(member.Risorsa); continue; }
                     hit = picked; reason = "matricola";
                 }

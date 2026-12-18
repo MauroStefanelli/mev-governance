@@ -47,6 +47,7 @@ const isAttiva = (r) => {
 const costoEffettivo = (r) => (Number(r.cor) || 0) * (Number(r.percImpegno) || 100) / 100;
 
 // «FAGOTTI MARCO» -> «Fagotti Marco»; «D'ANGELO SERENA» -> «D'Angelo Serena»; «DE VIVO ALFONSO» -> «De Vivo Alfonso». Il file BCS scrive i nomi tutti in maiuscolo, il Team in minuscolo con l'iniziale.
+export const PERN_KEY = "Matricola (PERN)";
 export const titleCase = (value) => String(value || "").toLowerCase().replace(/(^|[\s'\u2019-])(\p{L})/gu, (all, sep, ch) => sep + ch.toUpperCase());
 
 // ── Dati colonne ───────────────────────────────────────────────────────────────
@@ -136,12 +137,12 @@ function MemberModal({ initial, onClose, onSave, onDelete, canGrantAccess, onUna
   } : { ...EMPTY_FORM });
   const [saving, setSaving] = useState(false);
   const set = (k, v) => setForm(p => ({ ...p, [k]: v }));
-  // Una persona scelta dall'anagrafica aziendale compila GRADE, CDC, Practice, ADRC e COR (e il nome, l'e-mail e la matricola se la scheda li ha vuoti). Tutto resta modificabile prima di salvare.
+  // Una persona scelta dall'anagrafica aziendale compila GRADE, CDC, Practice, ADRC e COR (e il nome e l'e-mail se la scheda li ha vuoti). La matricola (PERN) si salva in «Dati dettaglio Risorsa», NON nel Corp ID: il Corp ID e' il codice di accesso (per esempio MSTEFANE) e il file BCS non lo contiene. Tutto resta modificabile prima di salvare.
   const [picked, setPicked] = useState(null);
   const money = v => (v != null ? String(Number(v).toFixed(2)).replace(".", ",") : "");
   const pickPerson = (p) => {
     setForm(f => ({ ...f, risorsa: f.risorsa.trim() ? f.risorsa : titleCase(p.name), grade: p.grade || f.grade, risorsaGrade: p.grade ? `${p.name} (${p.grade})` : f.risorsaGrade, cdc: p.cdc || f.cdc, practice: p.practice || f.practice,
-      adrc: p.adrc != null ? money(p.adrc) : f.adrc, cor: p.cor != null ? money(p.cor) : f.cor, email: f.email?.trim() ? f.email : (p.email ? p.email.toLowerCase() : f.email), corpId: f.corpId?.trim() ? f.corpId : String(p.pern) }));
+      adrc: p.adrc != null ? money(p.adrc) : f.adrc, cor: p.cor != null ? money(p.cor) : f.cor, email: f.email?.trim() ? f.email : (p.email ? p.email.toLowerCase() : f.email), extra: { ...(f.extra || {}), [PERN_KEY]: String(p.pern) } }));
     setPicked(p);
   };
 
