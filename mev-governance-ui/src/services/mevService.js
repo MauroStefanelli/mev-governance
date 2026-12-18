@@ -1805,6 +1805,19 @@ export const importTeamCost = async (rows) => {
   }
   return r.json();
 };
+// ── Anagrafica aziendale (file BCS): scegliere una persona per compilare la scheda di una risorsa. Solo Admin e SuperAdmin. ──
+const staffCall = async (path, { method = "GET", body, fallback = "Operazione non riuscita" } = {}) => {
+  const r = await fetchWithRefresh(`${API_BASE_URL}/api/team/staff${path}`, { method, headers: authHeaders(), body: body === undefined ? undefined : JSON.stringify(body) });
+  if (r.status === 401) throw new Error("401");
+  if (!r.ok) { const data = await r.json().catch(() => null); throw new Error(data?.message || `${fallback} (${r.status})`); }
+  return r.status === 204 ? null : r.json();
+};
+export const getStaffStatus = () => staffCall("", { fallback: "Anagrafica non disponibile" });
+export const searchStaff = (q, limit = 30) => staffCall(`/search?q=${encodeURIComponent(q)}&limit=${limit}`, { fallback: "Ricerca non riuscita" });
+export const importStaff = (rows, fileName, fileDate, apply = false) => staffCall("/import", { method: "POST", body: { rows, fileName, fileDate: fileDate || null, apply: !!apply }, fallback: "Caricamento dell'anagrafica non riuscito" });
+export const setStaffFactor = (factor) => staffCall("/factor", { method: "PUT", body: { factor }, fallback: "Coefficiente non salvato" });
+export const compareStaff = () => staffCall("/compare", { fallback: "Confronto non riuscito" });
+export const applyStaffChanges = (changes) => staffCall("/apply", { method: "POST", body: { changes }, fallback: "Aggiornamento non riuscito" });
 // Le giornate di ogni risorsa per mese: [{ memberId, month: "2026-03", days }]
 export const getTeamEfforts = async () => {
   const r = await fetchWithRefresh(`${API_BASE_URL}/api/team/efforts`, { headers: authHeaders() });

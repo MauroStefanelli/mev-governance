@@ -28,6 +28,15 @@ describe('le schede dicono quello che il codice legge davvero', () => {
     expect(read('team/teamCostImport.js')).toMatch(/dayCol\s*=\s*m\s*=>\s*m\.c\s*-\s*1/);       // la colonna delle giornate e' quella subito a sinistra del mese
     expect(read('team/teamCostImport.js')).toMatch(/range\.s\.c\s*\+\s*12/);              // le prime 13 colonne
   });
+  test('BCS: fogli, intestazioni cercate per nome, colonne dopo il nome, limiti e regole', () => {
+    expect(missing('team/staffImport.js', ['Anagrafiche', 'Setup', 'cerca persone in tutte le practice', 'colonna pern', 'colonna mail', 'agganadip', 'rate level', 'standard cost', 'labelCol + 1', 'labelCol + 2', 'labelCol + 3'])).toEqual([]);
+    expect(read('team/staffImport.js')).toMatch(/dateCol/); expect(read('team/staffImport.js')).toMatch(/\.8/);
+    expect(read('team/StaffDirectoryDialog.js')).toContain('.xlsm,.xlsx,.xls');
+    expect(read('backend/Services/StaffDirectory.cs')).toMatch(/MaxPeople\s*=\s*30000/); expect(read('backend/Services/StaffDirectory.cs')).toMatch(/DefaultCorFactor\s*=\s*1\.5625m/);
+    const g = IMPORT_GUIDES.bcs; expect(g.format).toContain('.xlsm'); expect(g.format).toContain('30.000'); expect(g.sheet).toContain('Anagrafiche'); expect(g.sheet).toContain('Setup'); expect(g.values.join(' ')).toContain('1,5625');
+    // la regola «un COR scritto a mano non si propone» e «il caricamento sostituisce l'elenco» sono nel codice
+    expect(read('backend/Services/StaffDirectory.cs')).toMatch(/IsDerivedCor/); expect(read('backend/Controllers/StaffDirectoryController.cs')).toMatch(/StaffEntries\.RemoveRange\(_db\.StaffEntries\.Where\(e => e\.AmbienteId == environment\)\)/); expect(read('backend/Controllers/StaffDirectoryController.cs')).toContain('AdminOrSuper');
+  });
   test('Ferie: foglio FERIE, mesi in riga 2, giorni in riga 3, nomi dalla riga 4, codici ammessi', () => {
     expect(missing('backend/Services/AbsenceFileImport.cs', ['"FERIE"', 'GENNAIO', 'DICEMBRE', '"X"', '"M"', '"P"', '"RP"', '"RF"', '"SP"', '"F"'])).toEqual([]);
     const src = read('backend/Services/AbsenceFileImport.cs'); expect(src).toMatch(/sheet\.Cell\(2,\s*c\)/); expect(src).toMatch(/Number/); expect(src).toMatch(/for \(var r = 4;/);
@@ -77,6 +86,6 @@ describe('ogni importazione con un file Excel ha il suo «Come deve essere il fi
   test.each([
     ['pages/TeamPage.js', 'teamResources'], ['pages/TeamPage.js', 'teamCost'], ['team/AbsenceImportDialog.js', 'absences'], ['pages/MevPage.js', 'mev'], ['pages/MevCapPage.js', 'mev'],
     ['pages/ContrattiPage.js', 'releaseSchedule'], ['pages/ConsumoTowAdminPage.js', 'releaseSchedule'], ['pages/ReportAvanzamentiPage.js', 'report'], ['pages/GarePage.js', 'gare'],
-    ['pages/ConfiguratorePage.js', 'offerTable'], ['pages/ConfiguratorePage.js', 'towPrice'], ['components/contracts/OfferedCatalogPanel.js', 'offeredCatalog'], ['configuratore/OfferWorkbookExport.js', 'offerWorkbook'], ['pages/ContractArchivePage.js', 'towPrice'],
+    ['pages/ConfiguratorePage.js', 'offerTable'], ['pages/ConfiguratorePage.js', 'towPrice'], ['team/StaffDirectoryDialog.js', 'bcs'], ['components/contracts/OfferedCatalogPanel.js', 'offeredCatalog'], ['configuratore/OfferWorkbookExport.js', 'offerWorkbook'], ['pages/ContractArchivePage.js', 'towPrice'],
   ])('%s mostra la scheda «%s»', guideIn);
 });

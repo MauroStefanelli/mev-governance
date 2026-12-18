@@ -44,6 +44,7 @@ await UserGenderRegression.Run(db, config, Check);
 await TeamImportExtraRegression.Run(db, Check);
 await TeamCostImportRegression.Run(db, Check);
 await EffortCalendarRegression.Run(db, Check);
+await StaffDirectoryRegression.Run(db, Check);
 await ContractUsersRegression.Run(db, config, Check);
 StartupSqlRegression.Run(Check);
 if (args.Contains("--workspace-only")) { Console.WriteLine($"Workspace checks passed: {checks}"); return; }

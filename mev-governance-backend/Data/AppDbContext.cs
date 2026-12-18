@@ -34,6 +34,8 @@ public class AppDbContext : DbContext
     public DbSet<TeamAbsence> TeamAbsences => Set<TeamAbsence>();
     public DbSet<TeamHoliday> TeamHolidays => Set<TeamHoliday>();
     public DbSet<TeamEffort> TeamEfforts => Set<TeamEffort>();
+    public DbSet<StaffEntry> StaffEntries => Set<StaffEntry>();
+    public DbSet<StaffDirectoryInfo> StaffDirectories => Set<StaffDirectoryInfo>();
     public DbSet<InitiativeRevision> InitiativeRevisions => Set<InitiativeRevision>();
     public DbSet<InitiativeDocument> InitiativeDocuments => Set<InitiativeDocument>();
     public DbSet<InitiativeDocumentEvent> InitiativeDocumentEvents => Set<InitiativeDocumentEvent>();

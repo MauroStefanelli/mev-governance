@@ -8,10 +8,12 @@ import { TABLE_COLUMNS, FILTER_COLUMNS, cellText, filterRows, hasFilters, option
 import { EffortSummary, MemberEfforts } from "../team/EffortSummary";
 import AbsencesPanel from "../team/AbsencesPanel";
 import TeamAccessSection from "../team/TeamAccessSection";
-import { getTeam, createTeamMember, updateTeamMember, deleteTeamMember, importTeam, importTeamCost, getTeamEfforts } from "../services/mevService";
+import { getTeam, createTeamMember, updateTeamMember, deleteTeamMember, importTeam, importTeamCost, getTeamEfforts, getStaffStatus } from "../services/mevService";
 import HelpHint from "../configuratore/HelpHint";
 import { HELP } from "../configuratore/helpTopics";
 import { FileGuides } from "../components/FileGuide";
+import StaffPicker from "../team/StaffPicker";
+import StaffDirectoryDialog from "../team/StaffDirectoryDialog";
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 const fmtEuro = (v) => {
@@ -43,6 +45,9 @@ const isAttiva = (r) => {
   return new Date(r.dataUscita) >= today;
 };
 const costoEffettivo = (r) => (Number(r.cor) || 0) * (Number(r.percImpegno) || 100) / 100;
+
+// «FAGOTTI MARCO» -> «Fagotti Marco»; «D'ANGELO SERENA» -> «D'Angelo Serena»; «DE VIVO ALFONSO» -> «De Vivo Alfonso». Il file BCS scrive i nomi tutti in maiuscolo, il Team in minuscolo con l'iniziale.
+export const titleCase = (value) => String(value || "").toLowerCase().replace(/(^|[\s'\u2019-])(\p{L})/gu, (all, sep, ch) => sep + ch.toUpperCase());
 
 // ── Dati colonne ───────────────────────────────────────────────────────────────
 const EMPTY_FORM = {
@@ -120,7 +125,7 @@ function DetailData({ extra, onChange }) {
 }
 
 // ── Modale add/edit ────────────────────────────────────────────────────────────
-function MemberModal({ initial, onClose, onSave, onDelete, canGrantAccess, onUnauthorized, onCreatedAndOpen, efforts }) {
+function MemberModal({ initial, onClose, onSave, onDelete, canGrantAccess, onUnauthorized, onCreatedAndOpen, efforts, staffLoaded, onOpenDirectory }) {
   const [form, setForm] = useState(() => initial ? {
     ...EMPTY_FORM, ...initial,
     adrc: initial.adrc != null ? String(Number(initial.adrc).toFixed(2)).replace(".", ",") : "",
@@ -131,6 +136,14 @@ function MemberModal({ initial, onClose, onSave, onDelete, canGrantAccess, onUna
   } : { ...EMPTY_FORM });
   const [saving, setSaving] = useState(false);
   const set = (k, v) => setForm(p => ({ ...p, [k]: v }));
+  // Una persona scelta dall'anagrafica aziendale compila GRADE, CDC, Practice, ADRC e COR (e il nome, l'e-mail e la matricola se la scheda li ha vuoti). Tutto resta modificabile prima di salvare.
+  const [picked, setPicked] = useState(null);
+  const money = v => (v != null ? String(Number(v).toFixed(2)).replace(".", ",") : "");
+  const pickPerson = (p) => {
+    setForm(f => ({ ...f, risorsa: f.risorsa.trim() ? f.risorsa : titleCase(p.name), grade: p.grade || f.grade, risorsaGrade: p.grade ? `${p.name} (${p.grade})` : f.risorsaGrade, cdc: p.cdc || f.cdc, practice: p.practice || f.practice,
+      adrc: p.adrc != null ? money(p.adrc) : f.adrc, cor: p.cor != null ? money(p.cor) : f.cor, email: f.email?.trim() ? f.email : (p.email ? p.email.toLowerCase() : f.email), corpId: f.corpId?.trim() ? f.corpId : String(p.pern) }));
+    setPicked(p);
+  };
 
   const handleSave = async () => {
     if (!form.risorsa.trim()) { alert("Risorsa obbligatoria"); return; }
@@ -194,6 +207,8 @@ function MemberModal({ initial, onClose, onSave, onDelete, canGrantAccess, onUna
           </div>
           <button onClick={onClose} aria-label="Chiudi" title="Chiudi" style={{ background: "#f1f5f9", border: "none", borderRadius: "8px", width: "32px", height: "32px", fontSize: "18px", cursor: "pointer", color: "#64748b", display: "flex", alignItems: "center", justifyContent: "center" }}>×</button>
         </div>
+        {canGrantAccess && <StaffPicker loaded={staffLoaded} onPick={pickPerson} onUnauthorized={onUnauthorized} onOpenDirectory={onOpenDirectory} />}
+        {picked && <p role="status" style={{ margin: "-6px 0 12px", fontSize: "12px", color: "#166534", background: "#e6f6ec", border: "1px solid #b7e0c6", borderRadius: "8px", padding: "6px 10px" }}>Compilato da <b>{picked.name}</b> (matricola {picked.pern}): controlla i valori e salva.</p>}
         <div style={{ display: "flex", flexWrap: "wrap", gap: "12px" }}>
           {ALL_FORM_COLS.map(col => <Field key={col.key} col={col} />)}
         </div>
@@ -295,6 +310,9 @@ export default function TeamPage({ onUnauthorized, ambienteId, role, roles }) {
   const [loading, setLoading]         = useState(true);
   const [search, setSearch]           = useState("");
   const [modal, setModal]             = useState(null);
+  // L'anagrafica aziendale (file BCS): c'e' un elenco caricato? Solo Admin e SuperAdmin la vedono. «staffOpen» apre la finestra per caricarla o aggiornare le risorse.
+  const [staff, setStaff]             = useState({ loaded: false, people: 0 });
+  const [staffOpen, setStaffOpen]     = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(null);
   const [importing, setImporting]     = useState(false);
   const [importResult, setImportResult] = useState(null);
@@ -326,6 +344,11 @@ export default function TeamPage({ onUnauthorized, ambienteId, role, roles }) {
   }, [ambienteId, isTeamAdmin]); // eslint-disable-line
   useEffect(() => { load(); }, [load]);
   useEffect(() => { loadEfforts(); }, [loadEfforts]);
+  const loadStaff = useCallback(async () => {
+    if (!isTeamAdmin) { setStaff({ loaded: false, people: 0 }); return; }
+    try { setStaff(await getStaffStatus()); } catch (e) { if (e.message === "401") onUnauthorized?.(); setStaff({ loaded: false, people: 0 }); }
+  }, [ambienteId, isTeamAdmin]); // eslint-disable-line
+  useEffect(() => { loadStaff(); }, [loadStaff]);
 
   // ── Filtro e split ─────────────────────────────────────────────────────────
   const q = search.trim().toLowerCase();
@@ -492,6 +515,10 @@ export default function TeamPage({ onUnauthorized, ambienteId, role, roles }) {
             <input type="file" accept=".xlsx,.xls" onChange={handleImport} style={{ display: "none" }} disabled={importing} />
           </label>
           <FileGuides guides={[["teamResources", "File delle risorse"], ["teamCost", "File Costo Team"]]} />
+          <button type="button" onClick={() => setStaffOpen(true)} title="Il file BCS con le persone dell'azienda: da qui scegli una risorsa e GRADE, CDC, Practice, ADRC e COR si compilano da soli"
+            style={{ padding: "9px 16px", display: "inline-flex", alignItems: "center", gap: "6px", cursor: "pointer", border: "1px solid #bfdbfe", borderRadius: "10px", fontSize: "13px", fontWeight: 600, background: staff.loaded ? "#eff6ff" : "#fff", color: "#1e3a8a" }}>
+            🗂 Anagrafica aziendale{staff.loaded ? ` (${new Intl.NumberFormat("it-IT").format(staff.people)})` : ""}
+          </button>
           <button onClick={() => setModal({ mode: "create" })}
             style={{ padding: "9px 20px", borderRadius: "10px", border: "none", background: "#2563eb", fontSize: "13px", fontWeight: 700, cursor: "pointer", color: "white", boxShadow: "0 2px 8px rgba(37,99,235,0.3)" }}>
             + Nuovo membro
@@ -526,7 +553,8 @@ export default function TeamPage({ onUnauthorized, ambienteId, role, roles }) {
       {/* ── Modale ── */}
       </div>}
 
-      {isTeamAdmin && modal && <MemberModal key={modal.mode + (modal.row?.id ?? "new")} initial={modal.mode === "edit" ? modal.row : null} onClose={() => setModal(null)} onSave={handleSave} canGrantAccess={isTeamAdmin} onUnauthorized={onUnauthorized} efforts={efforts} onCreatedAndOpen={created => setModal({ mode: "edit", row: created })} onDelete={modal.mode === "edit" ? (r) => { setModal(null); setConfirmDelete(r); } : null} />}
+      {isTeamAdmin && staffOpen && <StaffDirectoryDialog onClose={() => { setStaffOpen(false); loadStaff(); }} onChanged={() => { load(); }} onUnauthorized={onUnauthorized} />}
+      {isTeamAdmin && modal && <MemberModal key={modal.mode + (modal.row?.id ?? "new")} initial={modal.mode === "edit" ? modal.row : null} onClose={() => setModal(null)} onSave={handleSave} canGrantAccess={isTeamAdmin} staffLoaded={staff.loaded} onOpenDirectory={() => { setModal(null); setStaffOpen(true); }} onUnauthorized={onUnauthorized} efforts={efforts} onCreatedAndOpen={created => setModal({ mode: "edit", row: created })} onDelete={modal.mode === "edit" ? (r) => { setModal(null); setConfirmDelete(r); } : null} />}
 
       {/* ── Conferma eliminazione ── */}
       {confirmDelete && (

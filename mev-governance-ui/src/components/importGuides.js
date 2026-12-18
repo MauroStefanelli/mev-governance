@@ -47,6 +47,18 @@ export const IMPORT_GUIDES = {
     after: ['Prima ti mostro un\'anteprima e come abbino i nomi alle risorse del Team: non scrivo niente finché non confermi.', 'Sabati, domeniche e festività sono saltati. Con «Sostituisci» si tolgono le assenze già presenti che il file non contiene.'],
     notes: ['Nomi simili si abbinano da soli ma te lo segnalo; due nomi non possono finire sulla stessa risorsa.'],
   },
+  bcs: {
+    title: 'Anagrafica aziendale: il file BCS',
+    summary: 'Il file Excel del budget (BCS), con le persone dell\'azienda: da lì si scelgono le risorse del Team e si compilano GRADE, CDC, Practice, ADRC e COR.',
+    format: '.xlsm o .xlsx (anche con macro e molti fogli nascosti: si leggono solo due fogli e le macro non si eseguono). Fino a circa 30.000 persone.',
+    sheet: 'Il foglio «Anagrafiche» (le persone) e il foglio «Setup» (i costi standard per GRADE). Gli altri fogli, anche nascosti, si ignorano.',
+    layout: ['Anagrafiche, riga 1: le intestazioni. Si cercano per nome, non per posizione: «Cerca Persone In tutte le practice…» (nome e GRADE), «Colonna PERN» (la matricola), «Colonna MAIL» e «AggAnaDip» (la data di aggiornamento).', 'Dalla riga 2, una persona per riga: «COGNOME NOME (GRADE)». Le tre colonne subito a destra del nome, senza intestazione, sono GRADE, CDC e Practice.', 'Setup: la tabella con «Rate Level» (il GRADE) e «Standard Cost» (l\'ADRC), dalla riga sotto l\'intestazione.'],
+    required: ['Foglio Anagrafiche con «Cerca Persone In tutte le practice…» e «Colonna PERN»: la matricola serve a riconoscere ogni persona, perché esistono omonimi con matricole diverse', 'Per ogni persona: matricola e nome'],
+    optional: ['«Colonna MAIL» (l\'e-mail)', '«AggAnaDip» (la data di aggiornamento, mostrata nello stato)', 'Il foglio Setup: senza, l\'ADRC e il COR restano vuoti'],
+    values: ['L\'ADRC è lo «Standard Cost» del GRADE della persona. Il COR nel file è sempre 0 e non si legge: l\'app lo calcola come ADRC × coefficiente (1,5625 di partenza, lo scegli tu).', 'Un GRADE senza costo standard: la persona c\'è ma ADRC e COR restano vuoti, e l\'avviso lo dice.'],
+    after: ['Prima vedi un\'anteprima: quante persone, quante sono nuove o non più presenti e quali risorse del Team cambierebbero. Non si salva niente finché non confermi.', 'Il caricamento SOSTITUISCE l\'elenco delle persone (per contratto). Le risorse del Team non cambiano da sole: dopo il caricamento scegli quali aggiornare (GRADE, CDC, Practice, ADRC, COR, campo per campo).', 'Un COR scritto a mano non viene proposto per l\'aggiornamento.'],
+    notes: ['Si abbina per e-mail, poi per nome; se due persone hanno lo stesso nome decide la matricola scritta nel «Corp ID» della risorsa, altrimenti non si tocca. Quando esce una nuova release del file, ricaricalo qui.', 'Solo Admin e SuperAdmin vedono l\'anagrafica: contiene ADRC e COR.'],
+  },
   mev: {
     title: 'Carica Excel (MEV) e Allinea Dati',
     summary: 'Un file Excel con il foglio «MEV» (e, per i consumi TOW, il foglio «CONTRATTO»). Il caricamento salva il file; i dati si leggono solo con «Allinea Dati».',

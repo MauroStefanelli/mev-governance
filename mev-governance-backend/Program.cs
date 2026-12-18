@@ -439,10 +439,41 @@ using (var scope = app.Services.CreateScope())
                 ALTER TABLE ""{sch}"".""TeamEfforts"" ADD COLUMN IF NOT EXISTS ""AppliedDays"" NUMERIC NULL;
                 ALTER TABLE ""{sch}"".""TeamAbsences"" ADD COLUMN IF NOT EXISTS ""Source"" TEXT NULL;
             ");
+            // Anagrafica aziendale (file BCS, pagina Staffing): le persone tra cui scegliere una risorsa, per contratto. Si riconoscono dalla matricola (PERN), non dal nome (ci sono omonimi).
+            db.Database.ExecuteSqlRaw($@"
+                CREATE TABLE IF NOT EXISTS ""{sch}"".""StaffEntries"" (
+                    ""Id""         SERIAL PRIMARY KEY,
+                    ""AmbienteId"" INTEGER NOT NULL DEFAULT 0,
+                    ""Pern""       TEXT NOT NULL,
+                    ""Name""       TEXT NOT NULL DEFAULT '',
+                    ""NameKey""    TEXT NOT NULL DEFAULT '',
+                    ""Squashed""   TEXT NOT NULL DEFAULT '',
+                    ""Email""      TEXT NULL,
+                    ""Grade""      TEXT NULL,
+                    ""Cdc""        TEXT NULL,
+                    ""Practice""   TEXT NULL,
+                    ""Adrc""       NUMERIC NULL
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS ""ux_staff_pern"" ON ""{sch}"".""StaffEntries"" (""AmbienteId"", ""Pern"");
+                CREATE INDEX IF NOT EXISTS ""idx_staff_namekey"" ON ""{sch}"".""StaffEntries"" (""AmbienteId"", ""NameKey"");
+                ALTER TABLE ""{sch}"".""StaffEntries"" ADD COLUMN IF NOT EXISTS ""Squashed"" TEXT NOT NULL DEFAULT '';
+                CREATE TABLE IF NOT EXISTS ""{sch}"".""StaffDirectories"" (
+                    ""Id""         SERIAL PRIMARY KEY,
+                    ""AmbienteId"" INTEGER NOT NULL DEFAULT 0,
+                    ""FileName""   TEXT NULL,
+                    ""FileDate""   DATE NULL,
+                    ""People""     INTEGER NOT NULL DEFAULT 0,
+                    ""ImportedBy"" TEXT NULL,
+                    ""ImportedAt"" TIMESTAMP NOT NULL DEFAULT now(),
+                    ""CorFactor""  NUMERIC NOT NULL DEFAULT 1.5625
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS ""ux_staff_dir"" ON ""{sch}"".""StaffDirectories"" (""AmbienteId"");
+            ");
             // Aggiunge le nuove colonne TeamMembers per tabelle già esistenti
             db.Database.ExecuteSqlRaw($@"
                 ALTER TABLE ""{sch}"".""TeamMembers"" ADD COLUMN IF NOT EXISTS ""Adrc""         NUMERIC NULL;
                 ALTER TABLE ""{sch}"".""TeamMembers"" ADD COLUMN IF NOT EXISTS ""Cor""          NUMERIC NULL;
+                ALTER TABLE ""{sch}"".""TeamMembers"" ADD COLUMN IF NOT EXISTS ""CorBasis""    NUMERIC NULL;
                 ALTER TABLE ""{sch}"".""TeamMembers"" ADD COLUMN IF NOT EXISTS ""DataIngresso"" DATE NULL;
                 ALTER TABLE ""{sch}"".""TeamMembers"" ADD COLUMN IF NOT EXISTS ""DataUscita""   DATE NULL;
                 ALTER TABLE ""{sch}"".""TeamMembers"" ADD COLUMN IF NOT EXISTS ""PercImpegno""  NUMERIC NOT NULL DEFAULT 100;

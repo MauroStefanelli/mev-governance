@@ -20,6 +20,8 @@ public class TeamMember
     public string? Practice { get; set; }
     public decimal? Adrc { get; set; }
     public decimal? Cor { get; set; }
+    /// <summary>L'ADRC da cui il COR era stato calcolato prima che l'anagrafica aziendale cambiasse l'ADRC senza il COR. Serve solo a continuare a proporre l'aggiornamento del COR: finche' il COR e' ADRC x coefficiente (di questo valore o dell'ADRC attuale) e' un COR calcolato, non scritto a mano.</summary>
+    public decimal? CorBasis { get; set; }
     public string? CorpId { get; set; }
     public string? Email { get; set; }
     public DateOnly? DataIngresso { get; set; }
