@@ -9,6 +9,7 @@ import { fmtItIT } from "../utils";
 import { resolveMandataryAndPartners } from "../utils/mevCompanies";
 import HelpHint from "../configuratore/HelpHint";
 import { HELP } from "../configuratore/helpTopics";
+import FileGuide from "../components/FileGuide";
 
 // ── Helpers RTI (stessa logica di MevCapPage) ─────────────────────────────────
 const resolveCapMandanti = (capVal, ietVal, rtiRows = []) => resolveMandataryAndPartners(capVal, ietVal, rtiRows);
@@ -468,6 +469,7 @@ function MevPage({ onUnauthorized, onRowsChange, onFilteredRowsChange, onAligned
             <label htmlFor="upload-excel" style={{ ...btn("ghost"), cursor: "pointer" }}>
               ↑ Carica Excel
             </label>
+            <FileGuide guide="mev" />
           </>
         )}
 

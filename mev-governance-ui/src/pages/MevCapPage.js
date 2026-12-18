@@ -10,6 +10,7 @@ import { fmtItIT } from "../utils";
 import { NewContrattoFiglioModal } from "./ConsumoTowAdminPage";
 import { resolveMandataryAndPartners } from "../utils/mevCompanies";
 import { HELP } from "../configuratore/helpTopics";
+import FileGuide from "../components/FileGuide";
 
 const FILTERS_STORAGE_KEY = "mevPageFilters";
 
@@ -1646,6 +1647,7 @@ function MevCapPage({ onUnauthorized, onRowsChange, onFilteredRowsChange, onAlig
             <label htmlFor="upload-excel-cap" style={{ ...btn("ghost"), cursor: "pointer" }}>
               Carica Excel
             </label>
+            <FileGuide guide="mev" />
           </>
         )}
 

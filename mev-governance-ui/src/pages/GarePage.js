@@ -10,6 +10,7 @@ import { lottiConBaseAsta, salvaBasiImportate, numeroLotto } from "../components
 import { getGare, putGara, deleteGara, analizzaCapitolatoGara, analizzaProposteGara, analizzaOffertaExcel } from "../services/mevService";
 import HelpHint from "../configuratore/HelpHint";
 import { HELP } from "../configuratore/helpTopics";
+import FileGuide from "../components/FileGuide";
 
 const AMBER        = "#f59e0b";
 const AMBER_DARK   = "#b45309";
@@ -528,6 +529,7 @@ export function ModaleModificaGara({ gara, onSalva, onAnnulla }) {
                       style={{ padding: "5px 10px", borderRadius: 7, border: "1px solid #86efac", background: "#f0fdf4", cursor: "pointer", fontSize: 11 }}>
                       {excelLoading[num] ? "Importazione..." : excelError[num] ? "Riprova importazione" : "Importa Excel"}
                     </button>
+                    <FileGuide guide="gare" />
                     {excelLoading[num] && <span style={{ fontSize: 11, color: "#6b7280" }}>Parsing...</span>}
                     {excelError[num] && <span style={{ fontSize: 11, color: "#dc2626" }}>{excelError[num]}</span>}
                     {!excelPending[num] && (existing?.avvisi || []).length > 0 && (

@@ -1,3 +1,4 @@
+import { sortReleaseRecords } from "../releaseOrder";
 import { useEffect, useState, useCallback } from "react";
 import { fmtItIT } from '../utils';
 import * as XLSX from "xlsx";
@@ -8,6 +9,7 @@ import {
 } from "recharts";
 import HelpHint from "../configuratore/HelpHint";
 import { HELP } from "../configuratore/helpTopics";
+import FileGuide from "../components/FileGuide";
 
 
 const TH = (align = "left") => ({
@@ -1158,16 +1160,8 @@ function ReleaseScheduleSection({ contractId }) {
     getReleaseSchedules(contractId)
       .then(d => {
         const recs = d.records || [];
-        // Ordina per sort_order nel payload, poi per title
-        recs.sort((a, b) => {
-          const pa = typeof a.payload === "string" ? (() => { try { return JSON.parse(a.payload); } catch { return {}; } })() : a.payload || {};
-          const pb = typeof b.payload === "string" ? (() => { try { return JSON.parse(b.payload); } catch { return {}; } })() : b.payload || {};
-          const oa = pa.sort_order ?? 9999;
-          const ob = pb.sort_order ?? 9999;
-          if (oa !== ob) return oa - ob;
-          return (a.title || "").localeCompare(b.title || "");
-        });
-        setRecords(recs);
+        // Le release stanno in ordine di nome (R.27.01, R.27.02, R.28.01…): vedi releaseOrder.js
+        setRecords(sortReleaseRecords(recs));
       })
       .catch(() => setRecords([]))
       .finally(() => setLoadingRec(false));
@@ -1306,6 +1300,7 @@ function ReleaseScheduleSection({ contractId }) {
             {importing ? "Importando…" : "↑ Importa Excel"}
             <input type="file" accept=".xlsx,.xls,.csv,.txt,.tsv" style={{ display: "none" }} disabled={!contractId || importing} onChange={handleImport} />
           </label>
+          <FileGuide guide="releaseSchedule" />
           <button onClick={load} disabled={loadingRec}
             style={{ padding: "7px 10px", background: "#f1f5f9", border: "1px solid #cbd5e1", borderRadius: 7, fontSize: 13, cursor: "pointer", color: "#475569" }}
             title="Ricarica">{loadingRec ? "…" : "↻"}</button>

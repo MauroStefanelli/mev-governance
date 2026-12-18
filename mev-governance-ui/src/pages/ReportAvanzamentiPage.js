@@ -8,6 +8,7 @@ import HelpHint from "../configuratore/HelpHint";
 import { findReleaseSheet, planAllReleases, sameRelease } from "./reportReleaseMatch";
 import { buildIndex, resolveRow } from "./reportRowMatch";
 import { HELP } from "../configuratore/helpTopics";
+import FileGuide from "../components/FileGuide";
 
 // ── Palette ──────────────────────────────────────────────────────────────────
 const C = {
@@ -892,6 +893,7 @@ export default function ReportAvanzamentiPage({ onUnauthorized, ambienteId, role
               <input type="file" accept=".xlsx,.xls,.xlsm" style={{ display: "none" }}
                 onChange={handleImportFile} />
             </label>
+            <FileGuide guide="report" />
           </>
         )}
 

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { previewAbsenceImport, applyAbsenceImport } from '../services/mevService';
+import FileGuide from '../components/FileGuide';
 
 const KIND_LABEL = { X: 'giorni interi', M: 'mattine', P: 'pomeriggi', RP: 'recuperi PIP', RF: 'recuperi ferie', SP: 'Santo Patrono' };
 const italian = iso => { const [y, m, d] = String(iso).split('-'); return `${d}/${m}/${y}`; };
@@ -39,7 +40,7 @@ export default function AbsenceImportDialog({ members, onClose, onDone, onUnauth
     <div className="abs-modal abs-wide" role="dialog" aria-modal="true" aria-labelledby="abs-imp-title">
       <h3 id="abs-imp-title">Importa dal file Ferie</h3>
       {!result && <>
-        <p className="abs-muted">Scegli il file Excel che usate oggi (foglio «FERIE», un mese dopo l’altro). Prima ti mostro cosa trovo e come abbino i nomi alle risorse del Team: <b>non scrivo niente finché non confermi</b>.</p>
+        <p className="abs-muted">Scegli il file Excel che usate oggi (foglio «FERIE», un mese dopo l’altro). Prima ti mostro cosa trovo e come abbino i nomi alle risorse del Team: <b>non scrivo niente finché non confermi</b>. <FileGuide guide="absences" /></p>
         <input ref={input} type="file" accept=".xlsx" aria-label="File Excel delle ferie" onChange={e => pick(e.target.files?.[0] || null)} disabled={!!busy} />
       </>}
       {busy === 'preview' && <p role="status" className="abs-muted">Leggo il file…</p>}

@@ -4,6 +4,7 @@ import { resolveCatalogEntry, catalogUnitPrice } from './catalogReconciliation';
 import { chosenQuantity } from './towModel';
 import './offerExport.css';
 import { exportOfferWorkbook, offerTemplateStatus, uploadOfferTemplate, downloadOfferTemplate, restoreOfferTemplate } from '../services/mevService';
+import FileGuide from '../components/FileGuide';
 
 export function offerWorkbookDetails(items, catalog) {
   return items.map(item => {
@@ -97,6 +98,7 @@ export default function OfferWorkbookExport({ initiative, items, interventions, 
               ? <p className="offer-template-current">{describeTemplate(current)}</p>
               : <p className="offer-template-current">Nessun modello salvato per questo lotto.{canManage ? ' Caricalo qui sotto: serve una volta sola.' : ' Chiedi a un Admin o a uno sviluppatore di caricarlo, oppure scegli un file solo per questa esportazione.'}</p>)}
             {canManage && <label className="offer-template-upload">{current ? 'Aggiorna il modello (nuova versione)' : 'Carica il modello originale'}<input type="file" accept=".xlsx" disabled={busy} onChange={upload} /></label>}
+            <FileGuide guide="offerWorkbook" />
             {current && <button type="button" disabled={busy} onClick={() => download()}>Scarica il modello</button>}
             {saved.previous.length > 0 && <details><summary>Versioni precedenti ({saved.previous.length})</summary>
               {saved.previous.map(model => <p key={model.Version}>{describeTemplate(model)}

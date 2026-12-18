@@ -11,6 +11,7 @@ import TeamAccessSection from "../team/TeamAccessSection";
 import { getTeam, createTeamMember, updateTeamMember, deleteTeamMember, importTeam, importTeamCost, getTeamEfforts } from "../services/mevService";
 import HelpHint from "../configuratore/HelpHint";
 import { HELP } from "../configuratore/helpTopics";
+import { FileGuides } from "../components/FileGuide";
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 const fmtEuro = (v) => {
@@ -490,6 +491,7 @@ export default function TeamPage({ onUnauthorized, ambienteId, role, roles }) {
             {importing ? "⏳ Importazione…" : "📥 Importa Excel"}
             <input type="file" accept=".xlsx,.xls" onChange={handleImport} style={{ display: "none" }} disabled={importing} />
           </label>
+          <FileGuides guides={[["teamResources", "File delle risorse"], ["teamCost", "File Costo Team"]]} />
           <button onClick={() => setModal({ mode: "create" })}
             style={{ padding: "9px 20px", borderRadius: "10px", border: "none", background: "#2563eb", fontSize: "13px", fontWeight: 700, cursor: "pointer", color: "white", boxShadow: "0 2px 8px rgba(37,99,235,0.3)" }}>
             + Nuovo membro

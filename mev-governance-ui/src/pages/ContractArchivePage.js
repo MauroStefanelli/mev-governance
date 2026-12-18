@@ -19,6 +19,7 @@ import { euro } from '../utils';
 import OfferedCatalogPanel from '../components/contracts/OfferedCatalogPanel';
 import HelpHint from "../configuratore/HelpHint";
 import { HELP } from "../configuratore/helpTopics";
+import FileGuide from '../components/FileGuide';
 
 // ── Stili allineati a ConfiguratorePage ───────────────────────────────────
 const S = {
@@ -1104,6 +1105,7 @@ export default function ContractArchivePage({ ambienti = [], allUsers = [], onCr
                         </span>
                       )}
                     </label>
+                    <div style={{ marginTop: -6 }}><FileGuide guide="towPrice" label="Come deve essere il listino" /></div>
                     <label style={S.labelStyle}>
                       TOW .5 %
                       <input type="number" min={0} max={100} step={0.01}
@@ -1326,6 +1328,7 @@ export default function ContractArchivePage({ ambienti = [], allUsers = [], onCr
                               {up.priceFile && <span style={{ fontSize: 10, color: '#1a73e8' }}>{up.priceFile.name}</span>}
                               {!up.priceFile && <span style={{ fontSize: 10, color: '#52657d' }}>Se omesso, i prezzi TOW vengono riletti dal capitolato</span>}
                             </label>
+                            <div style={{ alignSelf: 'start' }}><FileGuide guide="towPrice" label="Come deve essere il listino" /></div>
                             <label style={{ ...S.labelStyle, fontSize: 12 }}>
                               Capitolato PDF <span style={{ color: '#52657d', fontWeight: 400 }}>(per rileggere i TOW)</span>
                               <span className="ca-file-picker"><input className="ca-file-input" aria-label={`Nuovo capitolato lotto ${l.lotId}`} type="file" accept=".pdf,application/pdf"

@@ -4,6 +4,7 @@ import { euro } from '../../utils';
 import OfferedCatalogTable from './OfferedCatalogTable';
 import { discountOf } from '../../configuratore/offeredTable';
 import './offeredCatalog.css';
+import FileGuide from '../FileGuide';
 
 const save = (blob, name) => { const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = name; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); };
 const when = value => { const date = new Date(value); return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }); };
@@ -83,6 +84,7 @@ export default function OfferedCatalogPanel({ contractId, lotId, onChanged }) {
             <label className="oc-file-pick"><span>{file ? 'Cambia file' : 'Scegli il file Excel'}</span><input type="file" aria-label="File Excel del catalogo offerto" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={busy} onChange={choose} /></label>
             {file && <span className="oc-file-name" title={file.name}>{file.name}</span>}
             <button type="button" className="oc-btn oc-btn-primary" disabled={busy || !file} onClick={check}>Controlla il file</button>
+            <FileGuide guide="offeredCatalog" />
           </div>
           <p className="ca-caption" style={{ margin: '8px 0 0' }}>Il controllo non salva nulla: mostra gli errori riga per riga oppure il confronto con la base d’asta.</p></div></div>
         {preview && <div className={`oc-step ${preview.ok ? 'is-done' : ''}`} aria-label="Esito del controllo"><span className="oc-step-n" aria-hidden="true">3</span><div>

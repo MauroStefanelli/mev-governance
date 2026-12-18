@@ -66,6 +66,7 @@ import {
   getSharedApplications,
   putSharedApplications,
 } from "../services/mevService";
+import FileGuide from "../components/FileGuide";
 import {
   euro,
   esc,
@@ -2216,7 +2217,7 @@ Rispondi ESCLUSIVAMENTE con un oggetto JSON valido con questa struttura (nessun 
                   <input style={styles.input} type="file" accept=".pdf" onChange={(e) => updateContractLotField(idx, { catalogFile: e.target.files[0] })} />
                 </label>
                 <label style={styles.label}>
-                  Listino TOW (PDF o XLSX, obbligatorio)
+                  Listino TOW (PDF o XLSX, obbligatorio) <FileGuide guide="towPrice" label="Come deve essere" />
                   <input style={styles.input} type="file" accept=".pdf,.xlsx" onChange={(e) => updateContractLotField(idx, { priceFile: e.target.files[0] })} />
                 </label>
               </div>
@@ -2255,6 +2256,7 @@ Rispondi ESCLUSIVAMENTE con un oggetto JSON valido con questa struttura (nessun 
                     <input type="file" accept=".xlsx" hidden disabled={mappedLoading} aria-label="Importa da Estimatore Catalogo"
                       onChange={(e) => { if (e.target.files[0]) handleImportExcel(e.target.files[0], 'estimator'); e.target.value = ""; }} />
                   </label>
+                  <FileGuide guide="offerTable" label="Come deve essere il file" />
                 </span>
               </div>
               {estimatorReport && <EstimatorImportReport report={estimatorReport} onClose={() => setEstimatorReport(null)} />}

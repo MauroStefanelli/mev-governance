@@ -1,0 +1,21 @@
+/* «Come deve essere il file»: pulsante e finestra con la scheda di un file da importare. */
+.fg-trigger { font: inherit; cursor: pointer; }
+.fg-link { background: none; border: none; padding: 4px 2px; color: #1f5fbf; font-size: 12px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; min-height: 28px; }
+.fg-link:hover { color: #174a96; } .fg-link:focus-visible, .fg-button:focus-visible { outline: 3px solid #75a7f7; outline-offset: 2px; border-radius: 4px; }
+.fg-button { padding: 7px 14px; border-radius: 8px; border: 1px solid #cbd5e1; background: #fff; color: #1e3a5f; font-size: 12px; font-weight: 700; min-height: 36px; } .fg-button:hover { background: #eef3fa; }
+.fg-group { display: inline-flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
+.fg-backdrop { position: fixed; inset: 0; z-index: 4000; background: rgba(16, 42, 71, .55); display: grid; place-items: center; padding: 14px; }
+.fg-dialog { width: min(720px, 100%); max-height: calc(100dvh - 28px); display: flex; flex-direction: column; background: #fff; border-radius: 14px; box-shadow: 0 24px 70px #102a4777; color: #243247; font: 400 13.5px/1.5 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+.fg-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; padding: 16px 20px 10px; border-bottom: 1px solid #e3e9f1; }
+.fg-head h2 { margin: 0; font-size: 18px; color: #1f3864; } .fg-summary { margin: 4px 0 0; color: #475569; }
+.fg-close { flex: none; width: 40px; height: 40px; border: none; border-radius: 50%; background: none; font-size: 26px; line-height: 1; color: #64748b; cursor: pointer; } .fg-close:hover { background: #eef3fa; color: #0f172a; } .fg-close:focus-visible { outline: 3px solid #75a7f7; }
+.fg-body { overflow-y: auto; padding: 12px 20px; display: flex; flex-direction: column; gap: 14px; }
+.fg-format { margin: 0; padding: 10px 12px; background: #f6f9fe; border: 1px solid #dce4ef; border-radius: 10px; } .fg-format dt { font-size: 11.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: #1f3864; } .fg-format dd { margin: 2px 0 0; }
+.fg-section h3 { margin: 0 0 4px; font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: #1f3864; }
+.fg-section p { margin: 0; } .fg-section ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.fg-required h3 { color: #9b1c1c; } .fg-optional h3 { color: #166534; } .fg-after { padding: 10px 12px; background: #fff7e6; border: 1px solid #f0d9a0; border-radius: 10px; } .fg-after h3 { color: #8a5200; }
+.fg-notes { color: #475569; }
+.fg-foot { display: flex; justify-content: flex-end; padding: 10px 20px 14px; border-top: 1px solid #e3e9f1; }
+.fg-ok { min-height: 40px; padding: 7px 20px; border: 1px solid #1f5fbf; border-radius: 9px; background: #1f5fbf; color: #fff; font: 700 13px/1.2 inherit; cursor: pointer; } .fg-ok:hover { background: #174a96; } .fg-ok:focus-visible { outline: 3px solid #75a7f7; outline-offset: 2px; }
+@media (max-width: 760px) { .fg-backdrop { padding: 6px; } .fg-dialog { max-height: calc(100dvh - 12px); } .fg-head, .fg-body, .fg-foot { padding-left: 14px; padding-right: 14px; } .fg-link { min-height: 44px; } .fg-button { min-height: 44px; } .fg-ok { min-height: 44px; } }
+@media (prefers-reduced-motion: reduce) { .fg-dialog { transition: none; } }
